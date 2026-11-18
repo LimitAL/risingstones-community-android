@@ -72,11 +72,17 @@ class MessageApiService(
                 statuses[item.key] = MessageResponseStatus(isRecruiting(row))
                 metadata[item.key] = responseMetadata(row, query.recruitmentChannel)
             }
-            if (first) messageAuthor(row, query)?.let { author -> authors[item.key] = author }
+            if (first) {
+                val author = if (query.category in listOf(MessageCategory.Mentions, MessageCategory.Likes, MessageCategory.Recruitment)) {
+                    (item.mention?.author ?: item.like?.author ?: item.recruitment?.responder)?.let { MessageAuthorTarget.Community(it.uuid) }
+                } else messageAuthor(row, query)
+                author?.let { authors[item.key] = it }
+            }
             item
         }
         // The official comments endpoint can return a sparse page after filtering its mixed sources.
         val hasMore = when {
+            query.category == MessageCategory.Mentions -> rows.isNotEmpty()
             count != null -> page.toLong() * PageSize < count
             query.category == MessageCategory.Comments -> rows.isNotEmpty()
             else -> rows.size >= PageSize
@@ -152,13 +158,15 @@ internal fun unreadSummary(payload: JsonElement): MessageUnreadSummary {
 }
 
 private fun message(row: JsonObject, query: MessageQuery): CommunityMessage? {
+    val interaction = query.category in listOf(MessageCategory.Mentions, MessageCategory.Likes, MessageCategory.Recruitment)
+    val interactionIdentity = if (interaction) interactionKey(row, query) ?: return null else null
     if (query.category == MessageCategory.System && (row.text("msg_id")?.trim().isNullOrEmpty() ||
         row.text("title").isNullOrBlank() && row.text("content").isNullOrBlank())) return null
     val keyFields = listOf("msg_id", "id", "recruit_response_id", "from", "from_id", "from_root_id",
         "comment_from", "like_from", "posts_comment_id", "dynamic_comment_id", "rp_comment_id",
         "guild_photo_comment_id", "posts_id", "dynamic_id", "glamour_id", "rp_id", "guild_photo_id", "uuid", "comment_uuid",
         "like_uuid", "favorite_uuid", "created_at", "updated_at")
-    val identity = keyFields.mapNotNull { key -> row.text(key)?.let { "$key=$it" } }.joinToString("|")
+    val identity = interactionIdentity ?: keyFields.mapNotNull { key -> row.text(key)?.let { "$key=$it" } }.joinToString("|")
         .ifBlank { row.toString() }
     val key = MessageDigest.getInstance("SHA-256").digest((query.category.name + identity).toByteArray())
         .joinToString("") { "%02x".format(it) }
@@ -184,7 +192,9 @@ private fun message(row: JsonObject, query: MessageQuery): CommunityMessage? {
         if (query.category == MessageCategory.Comments) commentMetadata(row, query) else null,
         if (query.category == MessageCategory.System) MessageSystemMetadata(
             when (row.text("type")?.trim()) { "5" -> MessageSystemKind.Announcement; "3" -> MessageSystemKind.Badge; else -> MessageSystemKind.Other },
-            isRead = row.text("is_read")?.trim() != "0") else null)
+            isRead = row.text("is_read")?.trim() != "0") else null).let { message ->
+                if (interaction) enrichInteractionMessage(message, row, query) else message
+            }
 }
 
 private fun commentMetadata(row: JsonObject, query: MessageQuery): MessageCommentMetadata {
@@ -334,7 +344,7 @@ private fun String?.date(): Instant? = this?.let {
         LocalDateTime.parse(it, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")).atZone(ZoneId.of("Asia/Shanghai")).toInstant()
     }.getOrNull()
 }
-private fun reviewedUrl(value: String): Boolean {
+internal fun reviewedUrl(value: String): Boolean {
     val uri = runCatching { URI(value) }.getOrNull() ?: return false
     return uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
         uri.host?.lowercase() in setOf("ff14risingstones.web.sdo.com", "ff14risingstones.gcloud.com.cn", "ff14-eo.web.sdo.com", "static.web.sdo.com")
