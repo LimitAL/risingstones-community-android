@@ -32,6 +32,9 @@ import top.cxmeow.risingstones.feature.personaldata.domain.FrontlinePeriodKind
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataAvailability
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataBoard
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataBoardContent
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataFishingRawService
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataFishingRawResult
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataFishingRawRate
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataCatalogProvider
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataEntry
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataException
@@ -84,7 +87,7 @@ class PersonalDataApiService(
     private val temporarySessionId: String = UUID.randomUUID().toString(),
     private val cacheIdentityRead: suspend (suspend () -> PersonalDataIdentity) -> PersonalDataIdentity = { read -> read() },
 ) : PersonalDataPhantomWeaponService, PersonalDataDashboardService, PersonalDataFrontlineService,
-    PersonalDataUltimateService, PersonalDataShareResourceService, PersonalDataNativeExplorationService {
+    PersonalDataUltimateService, PersonalDataShareResourceService, PersonalDataNativeExplorationService, PersonalDataFishingRawService {
     private val reader = PersonalDataRequestReader(risingStonesClient, sessionProvider, json, temporarySessionId)
     private val exploration = ExplorationApiReader(risingStonesClient, sessionProvider, json, temporarySessionId)
     private val reading = PersonalDataReadingApiReader(reader)
@@ -177,7 +180,11 @@ class PersonalDataApiService(
         return PersonalDataAvailability(data.mapValues { (_, value) -> value.scalarText.orEmpty() })
     }
 
-    override suspend fun fetchBoardContent(board: PersonalDataBoard): PersonalDataBoardContent {
+    override suspend fun fetchBoardContent(board: PersonalDataBoard): PersonalDataBoardContent = fetchContentWithRaw(board).content
+
+    override suspend fun fetchFishingWithRawRate(): PersonalDataFishingRawResult = fetchContentWithRaw(PersonalDataBoard.Fishing)
+
+    private suspend fun fetchContentWithRaw(board: PersonalDataBoard): PersonalDataFishingRawResult {
         if (board == PersonalDataBoard.Ultimate) throw PersonalDataException.UnsupportedBoard(board)
         val definition = definitions.getValue(board)
         return supervisorScope {
@@ -206,7 +213,7 @@ class PersonalDataApiService(
             }
             currentCoroutineContext().ensureActive()
             if (!hasCommunityIdentity) throw PersonalDataException.AuthenticationRequired
-            PersonalDataBoardContent(
+            val content = PersonalDataBoardContent(
                 board = board,
                 metrics = summary,
                 sections = sectionTasks.map { (definition, task) ->
@@ -217,6 +224,7 @@ class PersonalDataApiService(
                 },
                 frontlinePeriods = periods,
             )
+            PersonalDataFishingRawResult(content, if (board == PersonalDataBoard.Fishing) fishingRawRate(summaryRows.firstOrNull()?.get("succ_rate")) else PersonalDataFishingRawRate.Missing)
         }
     }
 
@@ -435,6 +443,16 @@ private val entryTitleKeys = listOf(
 /** Preserve decimal ratio precision in percentage points; display rounding belongs to consumers.
  * Keep the legacy finite/multiplication-overflow boundary and its out-of-range pass-through.
  */
+private fun fishingRawRate(element: JsonElement?): PersonalDataFishingRawRate {
+    val value = element as? JsonPrimitive ?: return PersonalDataFishingRawRate.Missing
+    if (value is JsonNull || (!value.isString && value.content in setOf("true", "false"))) return PersonalDataFishingRawRate.Missing
+    val raw = value.content
+    val trimmed = raw.trim()
+    val number = trimmed.toDoubleOrNull()
+    if (number != null && (!number.isFinite() || !(number * 100.0).isFinite())) return PersonalDataFishingRawRate.Rejected
+    return PersonalDataFishingRawRate.Text(raw)
+}
+
 private fun String.percentagePoints(): String? {
     val number = toDoubleOrNull()?.takeIf(Double::isFinite) ?: return null
     if (!(number * 100.0).isFinite()) return null

@@ -212,6 +212,23 @@ sealed class PersonalDataException(message: String) : Exception(message) {
     data class UnsupportedBoard(val board: PersonalDataBoard) : PersonalDataException("Unsupported board: $board")
 }
 
+/** Optional opt-in API: content and the original fishing success-rate field come
+ * from the same authorized response. Existing PersonalDataService ABI is unchanged. */
+interface PersonalDataFishingRawService {
+    suspend fun fetchFishingWithRawRate(): PersonalDataFishingRawResult
+}
+
+data class PersonalDataFishingRawResult(val content: PersonalDataBoardContent, val rate: PersonalDataFishingRawRate)
+
+sealed interface PersonalDataFishingRawRate {
+    /** Missing, null, non-scalar, or boolean. */
+    data object Missing : PersonalDataFishingRawRate
+    /** Exact JSON string content or numeric lexical value; no whitespace trimming. */
+    data class Text(val value: String) : PersonalDataFishingRawRate
+    /** Explicit non-finite numeric spellings or numeric overflow. */
+    data object Rejected : PersonalDataFishingRawRate
+}
+
 interface PersonalDataService {
     val hasCommunityIdentity: Boolean
     suspend fun fetchIdentity(): PersonalDataIdentity

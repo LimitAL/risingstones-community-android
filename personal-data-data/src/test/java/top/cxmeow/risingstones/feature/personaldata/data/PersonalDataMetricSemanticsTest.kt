@@ -13,6 +13,7 @@ import top.cxmeow.risingstones.feature.personaldata.domain.FrontlinePeriodKind
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataBoard
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataException
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataMetric
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataFishingRawRate
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataMetricUnit
 import top.cxmeow.risingstones.network.RisingStonesHttpClient
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
@@ -20,6 +21,38 @@ import top.cxmeow.risingstones.network.RisingStonesHttpResponse
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 
 class PersonalDataMetricSemanticsTest {
+    @Test
+    fun fishingRawRateComesFromTheSameSingleSummaryResponseAndOldMetricsRemainUnchanged() = runBlocking {
+        val samples = listOf(
+            "\" 84.5 \"" to PersonalDataFishingRawRate.Text(" 84.5 "),
+            "0.845" to PersonalDataFishingRawRate.Text("0.845"),
+            "\"84.5%\"" to PersonalDataFishingRawRate.Text("84.5%"),
+            "\"unknown\"" to PersonalDataFishingRawRate.Text("unknown"),
+            "\"\"" to PersonalDataFishingRawRate.Text(""),
+            "\"-0.5\"" to PersonalDataFishingRawRate.Text("-0.5"),
+            "\"101\"" to PersonalDataFishingRawRate.Text("101"),
+            "\"1e-999\"" to PersonalDataFishingRawRate.Text("1e-999"),
+            "\"NaN\"" to PersonalDataFishingRawRate.Rejected,
+            "\"Infinity\"" to PersonalDataFishingRawRate.Rejected,
+            "\"1e308\"" to PersonalDataFishingRawRate.Rejected,
+            "null" to PersonalDataFishingRawRate.Missing,
+            "true" to PersonalDataFishingRawRate.Missing,
+            "{}" to PersonalDataFishingRawRate.Missing,
+            "[]" to PersonalDataFishingRawRate.Missing,
+        )
+        for ((wire, expected) in samples) {
+            val payload="""[{"succ_rate":$wire}]"""
+            val transport=MetricSemanticsTransport(mapOf("fishTotal1" to payload))
+            val result=service(transport).fetchFishingWithRawRate()
+            assertEquals("wire=$wire",expected,result.rate)
+            assertEquals(1,transport.requests.count { it=="fishTotal1" })
+            val old=service("fishTotal1" to payload).fetchBoardContent(PersonalDataBoard.Fishing)
+            assertEquals(old.metrics,result.content.metrics)
+            assertEquals(old.sections,result.content.sections)
+        }
+        assertEquals(PersonalDataFishingRawRate.Missing,service("fishTotal1" to "[{}]").fetchFishingWithRawRate().rate)
+    }
+
     @Test
     fun percentagePointsRetainSourceDecimalsBeforeDisplayRounding() = runBlocking {
         for ((raw, expected) in listOf("0.375" to "37.5", "0.005" to "0.5", "0.8445" to "84.45", "0.9999" to "99.99", "0" to "0", "1" to "100")) {
@@ -339,8 +372,10 @@ private class MetricSemanticsTransport(
     private val data: Map<String, String>,
     private val responses: Map<String, String> = emptyMap(),
 ) : RisingStonesHttpClient {
+    val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
     override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
         val endpoint = request.url.toHttpUrl().pathSegments.last()
+        requests += endpoint
         val payload = responses[endpoint] ?: """{"code":10000,"data":${data[endpoint] ?: "[]"}}"""
         return RisingStonesHttpResponse(200, emptyMap(), payload.encodeToByteArray())
     }
