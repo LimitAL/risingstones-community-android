@@ -192,6 +192,37 @@ class PersonalDataReadBoundaryTest {
         assertTrue(result.sections.filter { it.id != "fish" }.all { it.error == null })
     }
 
+    @Test fun fishingRawSectionCancellationAndAuthenticationRemainFatal() = runTest {
+        for (cancel in listOf(true, false)) {
+            val transport = Transport {
+                if (it.url.contains("fishNum2")) {
+                    if (cancel) throw CancellationException("Fixture cancellation")
+                    response("{\"code\":10001}")
+                } else response("{\"code\":10000,\"data\":[]}")
+            }
+            try {
+                service(Session(), transport).fetchFishingWithRawRate()
+                fail("Expected protected fishing failure")
+            } catch (failure: Exception) {
+                if (cancel) assertTrue(failure is CancellationException)
+                else assertTrue(failure is PersonalDataException.AuthenticationRequired)
+            }
+        }
+    }
+
+    @Test fun fishingRawSummaryFailureDoesNotReturnStaleRate() = runTest {
+        val transport = Transport {
+            if (it.url.contains("fishTotal1")) error("PRIVATE_RESPONSE")
+            response("{\"code\":10000,\"data\":[]}")
+        }
+        try {
+            service(Session(), transport).fetchFishingWithRawRate()
+            fail("Expected summary failure")
+        } catch (failure: Exception) {
+            assertFalse(failure is CancellationException)
+        }
+    }
+
     @Test fun ultimateSectionCancellationAndAuthenticationRemainFatal() = runTest {
         val summary = UltimateEncounterSummary(968, 1, null, null, null, null, null)
         for (cancel in listOf(true, false)) {
