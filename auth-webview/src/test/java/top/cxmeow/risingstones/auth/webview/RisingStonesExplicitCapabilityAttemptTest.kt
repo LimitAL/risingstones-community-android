@@ -618,6 +618,45 @@ class RisingStonesExplicitCapabilityAttemptTest {
             )
         }
 
+    @Test
+    fun settingsAndSafetyCapabilitiesRequireAccountReadAndPromoteAfterAttemptCompletion() =
+        runTest {
+            val validator = MutableCapabilityValidator(emptySet())
+            val provider = provider(validator = validator)
+            assertTrue(provider.accept(explicitCredential("no-account-read")).isSuccess)
+            val settingsContext = RisingStonesRequestContext(
+                path = "api/home/userInfo/getUserInfo",
+                requirement = RisingStonesAuthenticationRequirement.Required,
+                capability = RisingStonesCapability.Settings,
+            )
+            val safetyContext = RisingStonesRequestContext(
+                path = "api/home/reportAppeal/report",
+                requirement = RisingStonesAuthenticationRequirement.Required,
+                capability = RisingStonesCapability.Safety,
+            )
+
+            assertFalse(provider.canAttemptCapability(RisingStonesCapability.Settings))
+            assertFalse(provider.canAttemptCapability(RisingStonesCapability.Safety))
+            assertNull(provider.beginCapabilityAttempt(settingsContext))
+            assertNull(provider.beginCapabilityAttempt(safetyContext))
+
+            validator.capabilities = setOf(RisingStonesCapability.AccountRead)
+            assertTrue(provider.refreshAuthorizer() != null)
+            assertTrue(provider.canAttemptCapability(RisingStonesCapability.Settings))
+            assertTrue(provider.canAttemptCapability(RisingStonesCapability.Safety))
+
+            grant(provider, settingsContext)
+            grant(provider, safetyContext)
+            assertEquals(
+                setOf(
+                    RisingStonesCapability.AccountRead,
+                    RisingStonesCapability.Settings,
+                    RisingStonesCapability.Safety,
+                ),
+                provider.capabilities,
+            )
+        }
+
     private suspend fun grant(
         provider: RisingStonesWebCookieSessionProvider,
         context: RisingStonesRequestContext,

@@ -48,11 +48,20 @@ class DynamicImageUploadInput(bytes: ByteArray, val mimeType: String) {
     fun copyBytes(): ByteArray = content.copyOf()
 
     companion object {
-        const val MaximumDynamicImageBytes: Int = 22_020_096
+        const val MaximumDynamicImageBytes: Int = 20 * 1024 * 1024
         val SupportedDynamicImageMimeTypes: Set<String> = setOf(
             "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
         )
     }
+}
+
+object DynamicContentRules {
+    const val MaximumContentLength: Int = 1000
+
+    /** Counts UTF-16 length of trimmed text where emojis are `[emoN]` code strings. */
+    fun textLength(text: String): Int = text.trim().length
+
+    fun isWithinLimit(text: String): Boolean = textLength(text) <= MaximumContentLength
 }
 
 /** Opaque upload result. Official mutations accept only results bound to the same action scope. */
@@ -60,15 +69,60 @@ interface DynamicUploadedImage
 
 enum class DynamicVisibility { Public, MutualFollowers, OnlyMe }
 
-data class DynamicPublishDraft(
+data class DynamicPublishDraft @JvmOverloads constructor(
     val contentHtml: String,
     val visibility: DynamicVisibility = DynamicVisibility.Public,
     val mentions: List<DynamicCommentMention> = emptyList(),
     val images: List<DynamicUploadedImage> = emptyList(),
+    val isSpoiler: Boolean = false,
 ) {
     init {
         require(contentHtml.isNotEmpty() || images.isNotEmpty())
         require(images.size <= MaximumPublishingImageCount)
+    }
+
+    /** Preserves original 4-arg Kotlin default-constructor descriptor for ABI compatibility. */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(
+        contentHtml: String,
+        visibility: DynamicVisibility,
+        mentions: List<DynamicCommentMention>,
+        images: List<DynamicUploadedImage>,
+        mask: Int,
+        marker: kotlin.jvm.internal.DefaultConstructorMarker?,
+    ) : this(
+        contentHtml = contentHtml,
+        visibility = if (mask and 2 != 0) DynamicVisibility.Public else visibility,
+        mentions = if (mask and 4 != 0) emptyList() else mentions,
+        images = if (mask and 8 != 0) emptyList() else images,
+        isSpoiler = false,
+    )
+
+    /** Preserves original 4-arg copy descriptor and carries [isSpoiler] forward. */
+    fun copy(
+        contentHtml: String,
+        visibility: DynamicVisibility,
+        mentions: List<DynamicCommentMention>,
+        images: List<DynamicUploadedImage>,
+    ): DynamicPublishDraft = DynamicPublishDraft(contentHtml, visibility, mentions, images, isSpoiler)
+
+    companion object {
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: DynamicPublishDraft,
+            contentHtml: String?,
+            visibility: DynamicVisibility?,
+            mentions: List<DynamicCommentMention>?,
+            images: List<DynamicUploadedImage>?,
+            mask: Int,
+            marker: Any?,
+        ): DynamicPublishDraft = source.copy(
+            contentHtml = if (mask and 1 != 0) source.contentHtml else requireNotNull(contentHtml),
+            visibility = if (mask and 2 != 0) source.visibility else requireNotNull(visibility),
+            mentions = if (mask and 4 != 0) source.mentions else requireNotNull(mentions),
+            images = if (mask and 8 != 0) source.images else requireNotNull(images),
+        )
     }
 }
 

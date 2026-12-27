@@ -167,7 +167,8 @@ class GlamourApiServiceTest {
         assertEquals("1", create.form()["is_public"])
         val delete = transport.requests.first { it.url.toHttpUrl().encodedPath.endsWith("/deleteFavorites") }
         assertEquals(RisingStonesHttpMethod.Delete, delete.method)
-        assertEquals("id=9", requireNotNull(delete.body).decodeToString())
+        assertEquals("""{"id":"9"}""", requireNotNull(delete.body).decodeToString())
+        assertEquals("application/json; charset=UTF-8", delete.contentType)
         val favorite = transport.requests.first { it.url.toHttpUrl().encodedPath.endsWith("/favorite") }
         assertEquals("7", favorite.form()["favorite_id"])
         assertEquals("42", favorite.form()["id"])
@@ -261,6 +262,19 @@ class GlamourApiServiceTest {
             assertEquals(34, profile.followerCount)
             assertTrue(profile.isFollowing)
         }
+    }
+
+    @Test
+    fun couponClaimedChecksDataOrUserInfoIndependently() = runBlocking {
+        val transport = GlamourTransport()
+        transport.responses["glamourDetail"] = """
+            {"code":10000,"data":{
+              "id":"42","title":"Look 42","fashion_coupon":"1","is_receive":0,
+              "user_info":{"uuid":"author-1","character_name":"Hero","is_receive":1}
+            }}
+        """.trimIndent()
+        val detail = service(transport).fetchDetail(42)
+        assertTrue(detail.isCouponClaimed)
     }
 
     @Test

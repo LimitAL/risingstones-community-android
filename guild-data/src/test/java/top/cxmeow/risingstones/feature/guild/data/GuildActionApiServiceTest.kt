@@ -18,6 +18,7 @@ import top.cxmeow.risingstones.core.auth.RisingStonesExplicitCapabilityProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestContext
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
+import top.cxmeow.risingstones.feature.guild.domain.GuildActiveTimeRange
 import top.cxmeow.risingstones.feature.guild.domain.GuildActionEligibility
 import top.cxmeow.risingstones.feature.guild.domain.GuildException
 import top.cxmeow.risingstones.feature.guild.domain.GuildId
@@ -25,6 +26,8 @@ import top.cxmeow.risingstones.feature.guild.domain.GuildInfoUpdate
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoCommentDraft
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoCommentMention
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoLikeResult
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoRelayDraft
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoRelayScope
 import top.cxmeow.risingstones.network.RisingStonesHttpClient
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
@@ -60,7 +63,7 @@ class GuildActionApiServiceTest {
             when (request.path) {
                 "/api/home/groupAndRole/getCharacterBindInfo" -> envelope(IDENTITY)
                 "/api/home/guild/getGuildInfo" -> envelope(GUILD_INFO)
-                "/api/home/guild/setGuildInfo" -> envelope("null", 10002)
+                "/api/home/guild/setGuildInfo" -> envelope("null", 10000)
                 else -> error("Unexpected ${request.path}")
             }
         }
@@ -76,12 +79,32 @@ class GuildActionApiServiceTest {
 
         val write = transport.requests.single { it.method == RisingStonesHttpMethod.Post }
         assertEquals("/api/home/guild/setGuildInfo", write.path)
-        assertEquals(
-            "guild_id=123&key=guild_describe&guild_describe=A%26B+%2B+text",
-            write.body!!.decodeToString(),
-        )
+        assertFalse(write.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertEquals("application/x-www-form-urlencoded; charset=UTF-8", write.contentType)
+        val body = write.body!!.decodeToString()
+        assertTrue(body.startsWith("guild_id=123&key=guild_describe&guild_describe=A%26B%20%2B%20text&tempsuid="))
         assertEquals(listOf(RisingStonesCapability.GuildWrite), provider.completedCapabilities)
         assertEquals(1, provider.attempts)
+    }
+
+    @Test
+    fun guildEligibilityAcceptsCharacterDetailArray() = runTest {
+        val transport = ActionTransport { request ->
+            when (request.path) {
+                "/api/home/groupAndRole/getCharacterBindInfo" -> envelope("""{
+                  "uuid":"current-uuid","character_id":"456",
+                  "characterDetail":[{"fc_id":"123","character_id":"456"}]
+                }""")
+                "/api/home/guild/getGuildInfo" -> envelope(GUILD_INFO)
+                else -> error("Unexpected ${request.path}")
+            }
+        }
+        val service = service(transport, ActionProvider())
+        service.beginActionScope().use { scope ->
+            val eligibility = service.guildEligibility(scope, GuildId("123"))
+            assertEquals(GuildActionEligibility.Eligible, eligibility.manageGuild)
+            assertEquals(GuildActionEligibility.Eligible, eligibility.uploadAlbum)
+        }
     }
 
     @Test
@@ -109,7 +132,7 @@ class GuildActionApiServiceTest {
     }
 
     @Test
-    fun likeRequiresExactNumericResultBeforeCompleting() = runTest {
+    fun likeAcceptsNumericAndStringResultsAndRejectsInvalidValues() = runTest {
         val transport = ActionTransport { envelope("1") }
         val provider = ActionProvider()
         val service = service(transport, provider)
@@ -117,20 +140,85 @@ class GuildActionApiServiceTest {
         assertTrue(service.canAttemptAuthenticatedWrites)
         service.beginActionScope().use { scope ->
             assertEquals(GuildPhotoLikeResult.Liked, service.togglePhotoLike(scope, 7))
+            transport.response = { envelope("-1") }
+            assertEquals(GuildPhotoLikeResult.Unliked, service.togglePhotoLike(scope, 7))
+            transport.response = { envelope("\"1\"") }
+            assertEquals(GuildPhotoLikeResult.Liked, service.togglePhotoLike(scope, 7))
+            transport.response = { envelope("\"-1\"") }
+            assertEquals(GuildPhotoLikeResult.Unliked, service.togglePhotoLike(scope, 7))
         }
         assertTrue(service.canPerformAuthenticatedWrites)
+        assertEquals(4, provider.completions)
+
+        for (invalid in listOf("\"2\"", "true", "null", "\"bad\"")) {
+            transport.response = { envelope(invalid) }
+            service.beginActionScope().use { scope ->
+                try {
+                    service.togglePhotoLike(scope, 7)
+                    fail("Expected InvalidResponse for $invalid")
+                } catch (_: GuildException.InvalidResponse) {
+                }
+            }
+        }
+        assertEquals(4, provider.completions)
+        assertEquals(8, transport.requests.size)
+    }
+
+    @Test
+    fun relayPhotoUsesStrict10000FormFieldsAndDefaultContent() = runTest {
+        val transport = ActionTransport { envelope("null", 10000) }
+        val provider = ActionProvider()
+        val service = service(transport, provider)
+        service.beginActionScope().use { scope ->
+            service.relayPhoto(
+                scope,
+                GuildPhotoRelayDraft(
+                    photoId = 7,
+                    contentHtml = "",
+                    scope = GuildPhotoRelayScope.MutualFollowers,
+                    mentions = listOf(GuildPhotoCommentMention("u-1", "Alpha Beta")),
+                ),
+            )
+        }
+        val request = transport.requests.single()
+        assertEquals("/api/home/guild/relayPhoto", request.path)
+        assertEquals(RisingStonesHttpMethod.Post, request.method)
+        val body = request.body!!.decodeToString()
+        assertTrue("atInfo%5B0%5D%5Buuid%5D=u-1" in body)
+        assertTrue("atInfo%5B0%5D%5Bcharacter_name%5D=Alpha%20Beta" in body)
+        assertTrue("content=%E5%88%86%E4%BA%AB%E4%BA%86%E5%86%85%E5%AE%B9%EF%BC%9A" in body)
+        assertTrue("scope=2" in body)
+        assertTrue("photo_id=7" in body)
+        assertTrue("tempsuid=" in body)
         assertEquals(1, provider.completions)
 
-        transport.response = { envelope("\"1\"") }
+        transport.response = { envelope("null", 10002) }
         service.beginActionScope().use { scope ->
             try {
-                service.togglePhotoLike(scope, 7)
+                service.relayPhoto(scope, GuildPhotoRelayDraft(photoId = 7, contentHtml = "hi"))
                 fail()
-            } catch (_: GuildException.InvalidResponse) {
+            } catch (_: GuildException.Business) {
             }
         }
         assertEquals(1, provider.completions)
-        assertEquals(2, transport.requests.size)
+    }
+
+    @Test
+    fun updateGuildInfoClearsActiveTimesWhenRangeIsDisabled() = runTest {
+        val transport = ActionTransport { request ->
+            when (request.path) {
+                "/api/home/groupAndRole/getCharacterBindInfo" -> envelope(IDENTITY)
+                "/api/home/guild/getGuildInfo" -> envelope(GUILD_INFO)
+                "/api/home/guild/setGuildInfo" -> envelope("null", 10000)
+                else -> error("Unexpected ${request.path}")
+            }
+        }
+        val service = service(transport, ActionProvider())
+        service.beginActionScope().use { scope ->
+            service.updateGuildInfo(scope, GuildId("123"), GuildInfoUpdate.WeekdayActiveTime(GuildActiveTimeRange.Disabled))
+        }
+        val write = transport.requests.single { it.method == RisingStonesHttpMethod.Post }
+        assertTrue(write.body!!.decodeToString().startsWith("guild_id=123&key=active_time_weekday&active_time_weekday=&tempsuid="))
     }
 
     @Test
@@ -152,8 +240,10 @@ class GuildActionApiServiceTest {
         }
         val body = transport.requests.single().body!!.decodeToString()
         assertTrue("atInfo%5B0%5D%5Buuid%5D=uuid-1" in body)
-        assertTrue("atInfo%5B0%5D%5Bcharacter_name%5D=A+B" in body)
+        assertTrue("atInfo%5B0%5D%5Bcharacter_name%5D=A%20B" in body)
         assertTrue("parent_id=31&root_parent=31" in body)
+        assertTrue("tempsuid=" in body)
+        assertFalse(transport.requests.single().url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
         assertEquals(1, provider.completions)
 
         transport.response = { envelope("null", 10002) }
@@ -170,7 +260,7 @@ class GuildActionApiServiceTest {
 
     @Test
     fun authenticationFailureRefreshesReadOnlyOnceAndNeverReplaysWrite() = runTest {
-        val transport = ActionTransport { """{"code":10403,"data":null}""" }
+        val transport = ActionTransport { """{"code":401,"msg":"未登录","data":null}""" }
         val provider = ActionProvider()
         val service = service(transport, provider)
         service.beginActionScope().use { scope ->
@@ -183,6 +273,18 @@ class GuildActionApiServiceTest {
         assertEquals(1, provider.refreshes)
         assertEquals(1, transport.requests.size)
         assertEquals(0, provider.completions)
+
+        val numericTransport = ActionTransport { """{"code":10403,"data":null}""" }
+        val numericProvider = ActionProvider()
+        service(numericTransport, numericProvider).beginActionScope().use { scope ->
+            try {
+                service(numericTransport, numericProvider).togglePhotoLike(scope, 7)
+                fail()
+            } catch (error: GuildException.Business) {
+                assertEquals(10403, error.code)
+            }
+        }
+        assertEquals(0, numericProvider.refreshes)
     }
 
     @Test
@@ -218,7 +320,9 @@ class GuildActionApiServiceTest {
 
         val request = transport.requests.single { it.path == "/api/home/guild/deleteComment" }
         assertEquals(RisingStonesHttpMethod.Delete, request.method)
-        assertEquals("comment_id=31", request.body!!.decodeToString())
+        assertEquals("application/json; charset=UTF-8", request.contentType)
+        assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertEquals("""{"comment_id":31}""", request.body!!.decodeToString())
         assertEquals(1, provider.completions)
     }
 

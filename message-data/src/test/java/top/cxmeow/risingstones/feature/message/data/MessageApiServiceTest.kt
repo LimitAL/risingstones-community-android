@@ -40,8 +40,9 @@ class MessageApiServiceTest {
             val result=service(transport).readResponseDetails(MessageQuery(MessageCategory.Responses))
             val row=result.response.page.items.single();val meta=result.metadataByKey.getValue(row.key)
             assertNull(row.target);assertFalse(result.response.statusesByKey.getValue(row.key).isRecruiting)
-            assertNull(meta.publisher);assertNull(meta.endsAt);assertNull(meta.responseCount);assertNull(meta.targetArea);assertEquals(listOf("Good"),meta.tags)
-            assertNull(service(transport).readMessagesWithAuthors(MessageQuery(MessageCategory.Responses)).authorsByKey[row.key])
+            assertEquals(MessageResponsePublisher("7","Unknown",null,null),meta.publisher)
+            assertNull(meta.endsAt);assertNull(meta.responseCount);assertNull(meta.targetArea);assertEquals(listOf("Good"),meta.tags)
+            assertEquals(MessageAuthorTarget.Community("7"),service(transport).readMessagesWithAuthors(MessageQuery(MessageCategory.Responses)).authorsByKey[row.key])
         }
     }
     @Test fun responseDuplicateKeysKeepFirstCardAndItsMatchingMetadata() = runTest {
@@ -150,7 +151,7 @@ class MessageApiServiceTest {
         assertTrue(message.imageUrls.isEmpty())
         val metadata = requireNotNull(message.comment)
         assertNull(metadata.quote)
-        assertNull(metadata.commenterUuid)
+        assertEquals("123", metadata.commenterUuid)
         assertNull(metadata.replyToUuid)
         assertEquals("Dynamic subject", metadata.subject.titleHtml)
         assertEquals(MessageCommentReply(MessageTarget(MessageTargetKind.Dynamic, 43), 8, 6), metadata.reply)
@@ -198,41 +199,58 @@ class MessageApiServiceTest {
         assertTrue(transport.requests.none { it.url.contains("userInfo") || it.url.contains("getTip") })
     }
 
-    @Test fun unknownSenderNeverFallsBackToContentAuthorOrNumericRecordId() = runTest {
+    @Test fun unknownSenderAcceptsNumericUuidAndRejectsNullBooleanAndBlank() = runTest {
         val transport = Transport("[]")
-        for (value in listOf("null", "123", "true", "\"   \"")) {
+        for (value in listOf("null", "true", "\"   \"", "\"-\"", "\"***\"")) {
             transport.data = """[{"id":1,"comment_uuid":$value,"uuid":"wrong","to_uuid":"wrong","character_name":"Same name"}]"""
             assertTrue(service(transport).readMessagesWithAuthors(MessageQuery(MessageCategory.Comments)).authorsByKey.isEmpty())
         }
+        transport.data = """[{"id":1,"comment_uuid":123,"to_uuid":456,"character_name":"Numeric"}]"""
+        val page = service(transport).readMessagesWithAuthors(MessageQuery(MessageCategory.Comments))
+        assertEquals(MessageAuthorTarget.Community("123"), page.authorsByKey.values.single())
+        assertEquals("456", page.page.items.single().comment?.replyToUuid)
         transport.data = """[{"id":1,"like_from":9,"like_uuid":"wrong"}]"""
         assertTrue(service(transport).readMessagesWithAuthors(MessageQuery(MessageCategory.Likes)).authorsByKey.isEmpty())
     }
 
-    @Test fun acceptedCodesReadCountsAndCategoriesWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
-        for (code in listOf(10000, 10002)) {
-            val transport = Transport(Summary).apply { this.code = code; message = "未登录" }
-            val provider = Provider()
-            val service = MessageApiService(client(transport), provider)
-            assertEquals(2, service.fetchUnreadSummary().mentions)
-            for (category in MessageCategory.entries) {
-                val row = """{"msg_id":"fixture","title":"Fixture"}"""
-                transport.data = when (category) {
-                    MessageCategory.System -> """{"data":[$row],"count":1}"""
-                    MessageCategory.Mentions, MessageCategory.Recruitment, MessageCategory.Responses ->
-                        """{"rows":[$row],"count":1}"""
-                    MessageCategory.Comments, MessageCategory.Likes -> "[$row]"
-                }
-                assertEquals("Fixture", service.readMessages(MessageQuery(category)).items.single().title)
+    @Test fun strictSuccessReadsCountsAndCategoriesWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
+        val transport = Transport(Summary).apply { this.code = 10000; message = "未登录" }
+        val provider = Provider()
+        val service = MessageApiService(client(transport), provider)
+        assertEquals(2, service.fetchUnreadSummary().mentions)
+        for (category in MessageCategory.entries) {
+            val row = """{"msg_id":"fixture","title":"Fixture"}"""
+            transport.data = when (category) {
+                MessageCategory.System -> """{"data":[$row],"count":1}"""
+                MessageCategory.Mentions, MessageCategory.Recruitment, MessageCategory.Responses ->
+                    """{"rows":[$row],"count":1}"""
+                MessageCategory.Comments, MessageCategory.Likes -> "[$row]"
             }
-            assertEquals(listOf("getTip", "getSysMsg", "atMyMsg", "commentMsg", "likeMyMsg", "myRecruit", "myRecruitResponse"),
-                transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
-            assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
-            assertEquals(0, provider.refreshes)
+            assertEquals("Fixture", service.readMessages(MessageQuery(category)).items.single().title)
         }
+        assertEquals(listOf("getTip", "getSysMsg", "atMyMsg", "commentMsg", "likeMyMsg", "myRecruit", "myRecruitResponse"),
+            transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
+        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
+        assertTrue(transport.requests.all { !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() })
+        assertEquals(0, provider.refreshes)
     }
 
-    @Test fun alternateAcceptedCodePreservesEveryEmptyMessageShape() = runTest {
-        val transport = Transport("{}").apply { code = 10002 }
+    @Test fun nonSuccessCode10002IsRejectedAsBusinessWithoutRefreshing() = runTest {
+        val transport = Transport(Summary).apply { code = 10002; message = "未登录" }
+        val provider = Provider()
+        val service = MessageApiService(client(transport), provider)
+        try { service.fetchUnreadSummary(); fail() } catch (e: MessageException.Business) {
+            assertEquals(10002, e.code)
+        }
+        for (category in MessageCategory.entries) {
+            try { service.readMessages(MessageQuery(category)); fail() }
+            catch (e: MessageException.Business) { assertEquals(10002, e.code) }
+        }
+        assertEquals(0, provider.refreshes)
+    }
+
+    @Test fun strictSuccessPreservesEveryEmptyMessageShapeAndRejectsMalformedPayloads() = runTest {
+        val transport = Transport("{}").apply { code = 10000 }
         val provider = Provider()
         val service = MessageApiService(client(transport), provider)
         for (category in MessageCategory.entries) {
@@ -248,12 +266,7 @@ class MessageApiServiceTest {
         }
         assertEquals(MessageCategory.entries.size, transport.requests.size)
         assertEquals(0, provider.refreshes)
-    }
 
-    @Test fun alternateAcceptedCodeNeverTurnsMalformedPayloadsIntoEmptyMessages() = runTest {
-        val transport = Transport("null").apply { code = 10002 }
-        val provider = Provider()
-        val service = MessageApiService(client(transport), provider)
         for (data in listOf("null", "{}", "1")) {
             transport.data = data
             for (category in MessageCategory.entries) {
@@ -266,72 +279,178 @@ class MessageApiServiceTest {
         assertEquals(0, provider.refreshes)
     }
 
-    @Test fun alternateAcceptedProbeCodeNeedsCompleteCountsAndNeverReadsMessageLists() = runTest {
-        val transport = Transport(Summary).apply { code = 10002; message = "未登录" }
+    @Test fun probeReadsCountsWithTempSuidAndRejectsNonObjectOrNon10000Payloads() = runTest {
+        val transport = Transport(Summary).apply { code = 10000; message = "未登录" }
         val validator = RisingStonesMessageSessionValidator(
-            RisingStonesSessionValidator { RisingStonesSessionValidation(null, 10002,
+            RisingStonesSessionValidator { RisingStonesSessionValidation(null, 10000,
                 setOf(RisingStonesCapability.MessageRead, RisingStonesCapability.AccountRead)) }, client(transport))
         val validated = validator.validateSession(Authorizer)
-        assertEquals(10002, validated.code)
+        assertEquals(10000, validated.code)
         assertEquals(setOf(RisingStonesCapability.MessageRead, RisingStonesCapability.AccountRead), validated.capabilities)
-        for (data in listOf("null", "[]", "{}", """{"sysNum":0}""")) {
+        for (data in listOf("null", "[]")) {
             transport.data = data
             val previous = transport.requests.size
             assertEquals(setOf(RisingStonesCapability.AccountRead), validator.validateSession(Authorizer).capabilities)
             assertEquals(previous + 1, transport.requests.size)
         }
         transport.data = Summary
-        transport.code = 10403
-        assertEquals(setOf(RisingStonesCapability.AccountRead), validator.validateSession(Authorizer).capabilities)
+        for (badCode in listOf(10002, 10403)) {
+            transport.code = badCode
+            assertEquals(setOf(RisingStonesCapability.AccountRead), validator.validateSession(Authorizer).capabilities)
+        }
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get &&
-            it.url.toHttpUrl().encodedPath == "/api/home/sysMsg/getTip" && it.url.toHttpUrl().query == null })
+            it.url.toHttpUrl().encodedPath == "/api/home/sysMsg/getTip" &&
+            !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() })
     }
 
-    @Test fun probeOnlyReadsCountsAndNeverAcknowledgesMessages() = runTest {
-        val transport = Transport(Summary)
-        val validator = RisingStonesMessageSessionValidator(
-            RisingStonesSessionValidator { RisingStonesSessionValidation(null, 10000,
-                setOf(RisingStonesCapability.MessageRead, RisingStonesCapability.AccountRead)) }, client(transport))
-        assertTrue(RisingStonesCapability.MessageRead in validator.validateSession(Authorizer).capabilities)
-        transport.data = "{}"
-        assertEquals(setOf(RisingStonesCapability.AccountRead), validator.validateSession(Authorizer).capabilities)
-        assertTrue(transport.requests.all { it.url.toHttpUrl().encodedPath == "/api/home/sysMsg/getTip" })
-        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get && it.url.toHttpUrl().query == null })
-    }
-
-    @Test fun mixedNumericUnreadCountsAreParsedWithoutGuessingMissingFields() = runTest {
+    @Test fun mixedNumericAndMissingUnreadCountsDefaultMissingFieldsToZero() = runTest {
         val transport = Transport(Summary)
         val summary = service(transport).fetchUnreadSummary()
         assertEquals(2, summary.mentions)
         assertEquals(3, summary.recruitmentByChannel[MessageRecruitmentChannel.Duty])
-        transport.data = "{}"
+
+        transport.data = """{"sysNum":"4"}"""
+        val partial = service(transport).fetchUnreadSummary()
+        assertEquals(4, partial.system)
+        assertEquals(0, partial.mentions)
+        assertEquals(0, partial.comments)
+        assertEquals(0, partial.likes)
+        assertEquals(0, partial.recruitment)
+        assertEquals(0, partial.recruitmentByChannel[MessageRecruitmentChannel.Duty])
+
+        transport.data = "[]"
         try { service(transport).fetchUnreadSummary(); fail() } catch (_: MessageException.InvalidResponse) { }
     }
 
-    @Test fun systemAndMentionWrappersAndOfficialPageSizeArePreserved() = runTest {
-        val transport = Transport("""{"count":"11","data":[{"msg_id":"notice","title":"Notice","content":"<p>Body</p>","link":"https://untrusted.test/","created_at":"2026-09-18 10:00:00"}]}""")
+    @Test fun systemLinksMentionsPaginationTargetIdsAndEpochTimestampsMatchIos() = runTest {
+        val transport = Transport("""{"count":"11","data":[
+            {"msg_id":"notice","title":"Notice","content":"<p>Body</p>","link":"https://actff1.web.sdo.com/project/index.html","created_at":"2026-09-18 10:00:00"},
+            {"msg_id":"news","title":"News","content":"Body","link":"https://ff.web.sdo.com/web8/index.html#/newstab/newscont/1"},
+            {"msg_id":"bad","title":"Bad","content":"Body","link":"javascript:alert(1)"}
+        ]}""")
         val messages = service(transport)
         val system = messages.readMessages(MessageQuery(MessageCategory.System))
         assertTrue(system.hasMore)
-        assertEquals("Notice", system.items.single().title)
-        assertNull(system.items.single().officialLink)
-        transport.data = """{"count":1,"rows":[{"from":4,"from_root_id":25,"posts_type":2,"content":"Mention","uuid":"fixture"}]}"""
+        assertEquals("https://actff1.web.sdo.com/project/index.html", system.items[0].officialLink)
+        assertEquals("https://ff.web.sdo.com/web8/index.html#/newstab/newscont/1", system.items[1].officialLink)
+        assertNull(system.items[2].officialLink)
+
+        transport.data = """{"rows":[
+            {"from":3,"from_id":15,"from_root_id":0,"posts_type":1,"content":"Post mention","uuid":"u1","created_at":"1720000000"},
+            {"from":4,"from_id":99,"from_root_id":25,"posts_type":2,"content":"Guide comment","uuid":"u2","created_at":"1720000010"},
+            {"from":6,"from_root_id":77,"rp_id":88,"rp_name":"Tavern","content":"RP mention","uuid":"u3","created_at":"1720000020"}
+        ]}"""
         val mention = messages.readMessages(MessageQuery(MessageCategory.Mentions))
-        assertEquals(MessageTarget(MessageTargetKind.Guide, 25), mention.items.single().target)
-        assertTrue(transport.requests.all { it.url.toHttpUrl().queryParameter("limit") == "10" })
-        assertTrue(transport.requests.all { it.url.toHttpUrl().queryParameter("channel") == null })
+        assertTrue(mention.hasMore)
+        assertEquals(MessageTarget(MessageTargetKind.Post, 15), mention.items[0].target)
+        assertEquals(MessageTarget(MessageTargetKind.Guide, 25, commentId = 99), mention.items[1].target)
+        assertEquals(MessageTarget(MessageTargetKind.RolePlayRecruitment, 88), mention.items[2].target)
+        assertEquals(java.time.Instant.ofEpochSecond(1720000000), mention.items[0].createdAt)
+
+        transport.data = """{"rows":[]}"""
+        assertFalse(messages.readMessages(MessageQuery(MessageCategory.Mentions)).hasMore)
+
+        transport.data = """[{"like_from":1,"dynamic_id":55,"like_uuid":"u4","created_at":"1720000030"}]"""
+        val like = messages.readMessages(MessageQuery(MessageCategory.Likes))
+        assertEquals(java.time.Instant.ofEpochSecond(1720000030), like.items.single().createdAt)
+
+        transport.data = """{"count":"1","rows":[{"id":66,"uuid":"u5","character_name":"Responder","created_at":"1720000040"}]}"""
+        val recruitment = messages.readMessages(MessageQuery(MessageCategory.Recruitment, recruitmentChannel = MessageRecruitmentChannel.Duty))
+        assertEquals(MessageTarget(MessageTargetKind.Recruitment, 66, MessageRecruitmentChannel.Duty), recruitment.items.single().target)
+        assertEquals(java.time.Instant.ofEpochSecond(1720000040), recruitment.items.single().createdAt)
+
+        assertTrue(transport.requests.filter { it.url.contains("getSysMsg") || it.url.contains("atMyMsg") }
+            .all { it.url.toHttpUrl().queryParameter("limit") == "10" && it.url.toHttpUrl().queryParameter("channel") == null })
     }
 
     @Test fun sparseCommentsRemainPageableAndDoNotLoseChannel() = runTest {
         val transport = Transport("""[{"comment_from":"2","posts_id":"31","posts_comment_id":"9","mask_content":"Comment"}]""")
         val result = service(transport).readMessages(MessageQuery(MessageCategory.Comments, 2, MessageCommentChannel.Sent))
         assertTrue(result.hasMore)
-        assertEquals(MessageTarget(MessageTargetKind.Post, 31), result.items.single().target)
+        assertEquals(MessageTarget(MessageTargetKind.Post, 31, commentId = 9), result.items.single().target)
         val url = transport.requests.single().url.toHttpUrl()
         assertEquals("2", url.queryParameter("page"))
         assertEquals("2", url.queryParameter("channel"))
         transport.data = "[]"
         assertFalse(service(transport).readMessages(MessageQuery(MessageCategory.Comments)).hasMore)
+    }
+
+    @Test fun adventureReviewCommentAndLikeAndDeepLinkAnchorsAndMentionSpoilersAndReportMetadataMatchIos() = runTest {
+        val transport = Transport("""[{
+            "comment_from":6,"ar_comment_id":901,"root_parent":0,"comment_uuid":501,"character_name":"Reviewer",
+            "area_name":"猫小胖","group_name":"紫水栈桥","from_avatar":"https://static.web.sdo.com/rev.png",
+            "mask_content":"<p>Nice clear! <span class=\"spoiler\">secret</span></p>","created_at":"2026-10-18 12:00:00",
+            "parent_character_name":"ParentReviewer","parent_mask_content":"<p>Initial</p>",
+            "review_score":9,"review_progress":"Cleared P4S",
+            "item_id":301,"item_title":"Pandaemonium","item_sub_title":"Abyssos","item_category_names":"高难副本, 8人本",
+            "item_main_pic":"https://static.web.sdo.com/ar.png","item_avg_score":"9.4","item_score_count":"120"
+        },{
+            "comment_from":3,"posts_id":77,"posts_comment_id":88,"root_parent":55,"comment_uuid":"u-2",
+            "character_name":"GuideCommenter","mask_content":"Reply"
+        }]""")
+        val service = service(transport)
+        val comments = service.readMessages(MessageQuery(MessageCategory.Comments, limit = 25))
+        assertEquals("25", transport.requests.last().url.toHttpUrl().queryParameter("limit"))
+        val arMsg = comments.items[0]
+        assertEquals("Pandaemonium", arMsg.title)
+        assertEquals("501", arMsg.comment?.commenterUuid)
+        assertEquals("Abyssos · 高难副本 · 8人本", arMsg.comment?.subject?.detail)
+        val ar = requireNotNull(arMsg.adventureReview)
+        assertEquals(301, ar.itemId)
+        assertEquals(901, ar.commentId)
+        assertEquals("Cleared P4S", ar.quoteProgressText)
+        assertEquals(9, ar.quoteScore)
+        assertEquals(9.4, ar.averageScore!!, 0.001)
+        assertEquals(120, ar.scoreCount)
+        assertEquals(MessageAdventureReviewReply(301, 901, 901), ar.reply)
+        val arReport = requireNotNull(arMsg.reportTargetMetadata())
+        assertEquals(17, arReport.officialContentKind)
+        assertEquals("901", arReport.contentId)
+        assertEquals("501", arReport.authorUuid)
+        assertEquals("Nice clear! [剧透]", arReport.excerpt)
+
+        val guideMsg = comments.items[1]
+        assertEquals(MessageTarget(MessageTargetKind.Guide, 77, commentId = 88, rootId = 55), guideMsg.target)
+
+        // Sent channel produces null reportTarget
+        val sent = service.readMessages(MessageQuery(MessageCategory.Comments, commentChannel = MessageCommentChannel.Sent))
+        assertNull(sent.items[0].reportTarget)
+
+        // Mentions: spoiler + place + at_character_name fallback + reportTarget
+        transport.data = """{"rows":[
+            {"from":3,"from_id":101,"from_root_id":0,"posts_type":1,"posts_title":"Spoiler Post","posts_is_spoiler":1,
+             "content":"<p>Hello world</p>","at_character_name":"Hero","uuid":701,"character_name":"Sender","area_name":"A","group_name":"G"},
+            {"from":2,"from_id":202,"from_root_id":102,"dynamic_is_spoiler":"0","dynamic_content":"Dyn",
+             "content":"<p><span class=\"at-text\">@Hero</span> hi</p>","at_character_name":"Hero","uuid":"702","character_name":"Sender2"}
+        ]}"""
+        val mentions = service.readMessages(MessageQuery(MessageCategory.Mentions))
+        val m0 = mentions.items[0]
+        assertEquals(MessageMentionPlace.Content, m0.mention?.place)
+        assertTrue(m0.mention?.isSpoiler == true)
+        assertEquals("Hero", m0.mention?.mentionedName)
+        assertEquals("[剧透]", m0.reportTarget?.excerpt)
+        assertEquals(2, m0.reportTarget?.officialContentKind)
+        val m1 = mentions.items[1]
+        assertEquals(MessageMentionPlace.Comment, m1.mention?.place)
+        assertFalse(m1.mention?.isSpoiler == true)
+        assertNull(m1.mention?.mentionedName)
+        assertEquals(6, m1.reportTarget?.officialContentKind)
+
+        // Likes: like_from == 9 (favorite) and like_from == 10 (Adventure Review)
+        transport.data = """[
+            {"like_from":9,"glamour_id":42,"favorite_uuid":801,"character_name":"Fan","title":"Glam","desc":"Cute"},
+            {"like_from":10,"item_id":301,"item_title":"Pandaemonium","item_avg_score":"9.4","item_score_count":50,"like_uuid":"802","character_name":"Liker"}
+        ]"""
+        val likes = service.readMessagesWithAuthors(MessageQuery(MessageCategory.Likes))
+        val favItem = likes.page.items[0]
+        assertEquals(MessageLikeAction.Favorite, favItem.like?.action)
+        assertEquals(MessageLikeTarget.Glamour, favItem.like?.target)
+        assertEquals(MessageAuthorTarget.Community("801"), likes.authorsByKey[favItem.key])
+        val arLike = likes.page.items[1]
+        assertEquals(MessageLikeAction.Like, arLike.like?.action)
+        assertEquals(MessageLikeTarget.AdventureReview, arLike.like?.target)
+        assertEquals(301, arLike.adventureReview?.itemId)
+        assertNull(arLike.adventureReview?.commentId)
     }
 
     @Test fun likesAndRecruitmentSourcesKeepTheirOwnIdentifiers() = runTest {
@@ -359,9 +478,9 @@ class MessageApiServiceTest {
         assertEquals(0, provider.refreshes)
     }
 
-    @Test fun authenticationRetriesOnceAndUnavailableCapabilitySendsNothing() = runTest {
-        for (code in listOf(10001, 10403, 10105)) {
-            val transport = Transport("{}").apply { this.code = code }
+    @Test fun authenticationRetriesOnceOnHttpAuthKeywordsOrConflictAndUnavailableCapabilitySendsNothing() = runTest {
+        for ((code, msg) in listOf(401 to "private", 10003 to "未登录", 10105 to "conflict")) {
+            val transport = Transport("{}").apply { this.code = code; this.message = msg }
             val provider = Provider()
             try { MessageApiService(client(transport), provider).fetchUnreadSummary(); fail()
             } catch (_: MessageException.AuthenticationRequired) { }
@@ -371,6 +490,13 @@ class MessageApiServiceTest {
             try { MessageApiService(client(transport), provider).fetchUnreadSummary(); fail()
             } catch (_: MessageException.Unavailable) { }
             assertEquals(2, transport.requests.size)
+        }
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val transport = Transport("{}").apply { this.code = code; this.message = "business failure" }
+            val provider = Provider()
+            try { MessageApiService(client(transport), provider).fetchUnreadSummary(); fail() }
+            catch (e: MessageException.Business) { assertEquals(code, e.code) }
+            assertEquals(0, provider.refreshes)
         }
     }
 

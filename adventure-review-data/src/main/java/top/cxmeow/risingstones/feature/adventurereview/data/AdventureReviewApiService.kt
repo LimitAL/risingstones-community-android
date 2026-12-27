@@ -1,17 +1,12 @@
 package top.cxmeow.risingstones.feature.adventurereview.data
 
 import java.net.URI
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.security.SecureRandom
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerialName
@@ -31,7 +26,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import top.cxmeow.risingstones.core.auth.RisingStonesAuthenticationRequirement
 import top.cxmeow.risingstones.core.auth.RisingStonesCapability
-import top.cxmeow.risingstones.core.auth.RisingStonesHeaderSink
+import top.cxmeow.risingstones.core.auth.RisingStonesExplicitCapabilityProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestContext
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
@@ -60,25 +55,46 @@ import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewSco
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewService
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewSidebar
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewSidebarSection
+import top.cxmeow.risingstones.network.RisingStonesApiException
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
-import top.cxmeow.risingstones.network.RisingStonesCosSigning
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesAuthenticationRequiredException
+import top.cxmeow.risingstones.network.RisingStonesAuthorizedClient
+import top.cxmeow.risingstones.network.RisingStonesEndpointException
 import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
-import top.cxmeow.risingstones.network.RisingStonesHttpRequest
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictException
+import top.cxmeow.risingstones.network.RisingStonesImageUpload
+import top.cxmeow.risingstones.network.RisingStonesImageUploadChannel
+import top.cxmeow.risingstones.network.RisingStonesImageUploadException
+import top.cxmeow.risingstones.network.RisingStonesImageUploader
+import top.cxmeow.risingstones.network.RisingStonesImageUploading
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
 
-class AdventureReviewApiService(
+class AdventureReviewApiService @JvmOverloads constructor(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider? = null,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
+    imageUploader: RisingStonesImageUploading? = null,
 ) : AdventureReviewService {
+
+    private val authorizedClient: RisingStonesAuthorizedClient? =
+        sessionProvider?.let { RisingStonesAuthorizedClient(client, it, json) }
+
+    private val imageUploader: RisingStonesImageUploading? =
+        imageUploader ?: sessionProvider?.let {
+            RisingStonesImageUploader(client = client, sessionProvider = it, json = json)
+        }
 
     override val canPerformAuthenticatedWrites: Boolean
         get() = sessionProvider != null && (
             RisingStonesCapability.ForumWrite in sessionProvider.capabilities ||
-                RisingStonesCapability.AccountRead in sessionProvider.capabilities
+                (sessionProvider as? RisingStonesExplicitCapabilityProvider)
+                    ?.canAttemptCapability(RisingStonesCapability.ForumWrite) == true
             )
 
     override suspend fun fetchCategories(): List<AdventureReviewCategory> {
@@ -313,76 +329,30 @@ class AdventureReviewApiService(
             path = BASE_PATH + "delete",
             fields = listOf("id" to id.toString()),
         )
-        if (envelope.code != 10000) {
-            throw AdventureReviewException.Business(envelope.code, envelope.msg)
-        }
+        requireSuccess(envelope)
     }
 
     override suspend fun uploadImage(image: AdventureReviewImageUpload): String {
-        val extension = when (image.mimeType.lowercase()) {
-            "image/png" -> "png"
-            "image/jpeg", "image/jpg" -> "jpg"
-            "image/gif" -> "gif"
-            "image/webp" -> "webp"
-            else -> throw AdventureReviewException.ImageUploadFailed
-        }
-        val tokenData = getRawPath(
-            path = TOKEN_PATH,
-            query = listOf(q("channel", IMAGE_CHANNEL)),
-            requireAuth = true,
-            capability = RisingStonesCapability.ForumImageUpload,
-        ) as? JsonObject ?: throw AdventureReviewException.ImageUploadFailed
-        val credentials = tokenData["credentials"] as? JsonObject
-            ?: throw AdventureReviewException.ImageUploadFailed
-        val secretId = credentials.nonControlString("tmpSecretId")
-            ?: throw AdventureReviewException.ImageUploadFailed
-        val secretKey = credentials.nonControlString("tmpSecretKey")
-            ?: throw AdventureReviewException.ImageUploadFailed
-        val sessionToken = credentials.nonControlString("sessionToken")
-            ?: throw AdventureReviewException.ImageUploadFailed
-        val startTime = tokenData["startTime"].longValue ?: throw AdventureReviewException.ImageUploadFailed
-        val expiredTime = tokenData["expiredTime"].longValue ?: throw AdventureReviewException.ImageUploadFailed
-        val keyDir = tokenData["keyDir"].stringValue?.trimEnd('/') ?: throw AdventureReviewException.ImageUploadFailed
-        if (!isValidKeyDirectory(keyDir) || startTime <= 0 || startTime >= expiredTime) {
-            throw AdventureReviewException.ImageUploadFailed
-        }
-        val objectName = "${System.currentTimeMillis()}_${randomHex(16)}.$extension"
-        val uploadUrl = "https://ff14risingstones.gcloud.com.cn/$keyDir/$objectName"
-        val signature = runCatching {
-            RisingStonesCosSigning.putAuthorization(
-                url = uploadUrl,
-                contentLength = image.bytes.size,
-                secretId = secretId,
-                secretKey = secretKey,
-                startTime = startTime,
-                expiredTime = expiredTime,
-            )
-        }.getOrElse { throw AdventureReviewException.ImageUploadFailed }
-
-        val response = try {
-            client.executeAbsolute(
-                RisingStonesHttpRequest(
-                    url = uploadUrl,
-                    method = RisingStonesHttpMethod.Put,
-                    headers = mapOf(
-                        "Content-Type" to image.mimeType,
-                        "Content-Length" to image.bytes.size.toString(),
-                        "Authorization" to signature,
-                        "x-cos-security-token" to sessionToken,
-                    ),
-                    body = image.bytes,
-                    contentType = image.mimeType,
-                ),
+        val uploader = imageUploader ?: throw AdventureReviewException.AuthenticationRequired
+        return try {
+            uploader.upload(
+                image = RisingStonesImageUpload(bytes = image.bytes, mimeType = image.mimeType),
+                channel = RisingStonesImageUploadChannel.Adventure,
             )
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (_: RisingStonesImageUploadException.AuthenticationRequired) {
+            throw AdventureReviewException.AuthenticationRequired
+        } catch (_: RisingStonesImageUploadException.IdentityConflict) {
+            throw AdventureReviewException.IdentityConflict
+        } catch (error: RisingStonesImageUploadException.Rejected) {
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error.code, error.serverMessage)) {
+                throw AdventureReviewException.AuthenticationRequired
+            }
+            throw AdventureReviewException.Business(error.code, error.serverMessage)
+        } catch (_: RisingStonesImageUploadException) {
             throw AdventureReviewException.ImageUploadFailed
         }
-        if (response.statusCode !in 200..299) {
-            throw AdventureReviewException.ImageUploadFailed
-        }
-        return uploadUrl
     }
 
     override suspend fun fetchReportCategories(): List<AdventureReviewReportCategory> {
@@ -403,7 +373,7 @@ class AdventureReviewApiService(
             .take(AdventureReviewReportDraft.EVIDENCE_IMAGE_LIMIT)
             .joinToString(",")
         val fields = buildList {
-            add("comment_id" to draft.commentId.toString())
+            add("comment_id" to draft.commentId.trim())
             add("category_id" to draft.categoryId.toString())
             add("content" to trimmedNote)
             add("pic_url" to pics)
@@ -488,106 +458,181 @@ class AdventureReviewApiService(
         path: String,
         query: List<RisingStonesApiQueryItem>,
         requireAuth: Boolean,
-        capability: RisingStonesCapability? = null,
+        capability: RisingStonesCapability? = if (requireAuth) RisingStonesCapability.AccountRead else null,
     ): JsonElement {
-        val requirement = if (requireAuth) {
-            RisingStonesAuthenticationRequirement.Required
-        } else {
-            RisingStonesAuthenticationRequirement.Optional
-        }
-        var authorizer = sessionProvider?.currentAuthorizer()
-        var headers = authorizer.buildHeaders(path, requirement, capability)
-        if (requireAuth && headers.isEmpty()) {
-            throw AdventureReviewException.AuthenticationRequired
-        }
-
-        for (attempt in 0..1) {
-            val response = try {
-                client.execute(
-                    RisingStonesApiRequest(
-                        path = path,
-                        method = RisingStonesHttpMethod.Get,
-                        query = query,
-                        headers = headers,
-                    ),
-                )
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (attempt == 0 && headers.isNotEmpty() && error.isHttpAuthFailure()) {
-                    authorizer = sessionProvider?.refreshAuthorizer()
-                    headers = authorizer.buildHeaders(path, requirement, capability)
-                    if (!requireAuth || headers.isNotEmpty()) continue
-                }
-                if (error.isHttpAuthFailure() && requireAuth) {
-                    throw AdventureReviewException.AuthenticationRequired
-                }
-                throw error
+        val request = RisingStonesApiRequest(
+            path = path,
+            method = RisingStonesHttpMethod.Get,
+            query = query,
+        )
+        val execClient = authorizedClient
+        if (execClient == null) {
+            if (requireAuth) {
+                throw AdventureReviewException.AuthenticationRequired
             }
-            if (response.statusCode in setOf(401, 403)) {
-                if (attempt == 0 && headers.isNotEmpty()) {
-                    authorizer = sessionProvider?.refreshAuthorizer()
-                    headers = authorizer.buildHeaders(path, requirement, capability)
-                    if (!requireAuth || headers.isNotEmpty()) continue
-                }
-                if (requireAuth) throw AdventureReviewException.AuthenticationRequired
-            }
+            val response = client.execute(request)
             if (response.statusCode !in 200..299) {
                 throw RisingStonesHttpException.ServerResponse(response.statusCode, response.body)
             }
             val envelope = decodeEnvelope(response.body)
-            if (envelope.code == 10105) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(envelope.code)) {
                 throw AdventureReviewException.IdentityConflict
-            }
-            if (attempt == 0 && requireAuth && envelope.isAuthenticationFailure()) {
-                authorizer = sessionProvider?.refreshAuthorizer()
-                headers = authorizer.buildHeaders(path, requirement, capability)
-                if (headers.isNotEmpty()) continue
             }
             requireSuccess(envelope)
             return envelope.data?.takeIf { it !is JsonNull }
                 ?: throw AdventureReviewException.MissingPayload("data")
         }
-        throw AdventureReviewException.AuthenticationRequired
+
+        val envelope = try {
+            execClient.executeEnvelope(
+                request = request,
+                capability = capability,
+                requirement = if (requireAuth) {
+                    RisingStonesAuthenticationRequirement.Required
+                } else {
+                    RisingStonesAuthenticationRequirement.Optional
+                },
+                strictSuccess = true,
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: RisingStonesAuthenticationRequiredException) {
+            throw AdventureReviewException.AuthenticationRequired
+        } catch (_: RisingStonesIdentityConflictException) {
+            throw AdventureReviewException.IdentityConflict
+        } catch (_: RisingStonesApiException) {
+            throw AdventureReviewException.MissingPayload("envelope")
+        } catch (error: RisingStonesHttpException.ServerResponse) {
+            when {
+                RisingStonesIdentityConflictDetector.isIdentityConflictBody(error.responseBody, json) ->
+                    throw AdventureReviewException.IdentityConflict
+                requireAuth && (
+                    RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(error.statusCode) ||
+                        RisingStonesAuthFailureDetector.isAuthenticationFailureBody(error.responseBody, json)
+                    ) -> throw AdventureReviewException.AuthenticationRequired
+                else -> throw error
+            }
+        } catch (error: RisingStonesEndpointException) {
+            when {
+                RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ->
+                    throw AdventureReviewException.IdentityConflict
+                requireAuth && RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json) ->
+                    throw AdventureReviewException.AuthenticationRequired
+                else -> throw error
+            }
+        } catch (error: Exception) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                throw AdventureReviewException.IdentityConflict
+            }
+            if (requireAuth && RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
+                throw AdventureReviewException.AuthenticationRequired
+            }
+            throw error
+        }
+        if (envelope.isIdentityConflict) {
+            throw AdventureReviewException.IdentityConflict
+        }
+        if (requireAuth && RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope.code, envelope.message)) {
+            throw AdventureReviewException.AuthenticationRequired
+        }
+        val dto = EnvelopeDto(envelope.code, envelope.message, envelope.json["data"])
+        requireSuccess(dto)
+        return dto.data?.takeIf { it !is JsonNull }
+            ?: throw AdventureReviewException.MissingPayload("data")
     }
 
     private suspend fun postForm(
         path: String,
         fields: List<Pair<String, String>>,
     ): EnvelopeDto {
+        val provider = sessionProvider ?: throw AdventureReviewException.AuthenticationRequired
+        val execClient = authorizedClient ?: throw AdventureReviewException.AuthenticationRequired
         val tempId = temporarySessionId()
-        val allFields = fields + ("tempsuid" to tempId)
-        val bodyBytes = encodeForm(allFields).encodeToByteArray()
-        val query = listOf(q("tempsuid", tempId))
-        val headers = sessionProvider?.currentAuthorizer().buildHeaders(
+        val request = RisingStonesApiRequest.formPost(
             path = path,
-            requirement = RisingStonesAuthenticationRequirement.Required,
-            capability = RisingStonesCapability.ForumWrite,
+            query = listOf(q("tempsuid", tempId)),
+            fields = fields + ("tempsuid" to tempId),
         )
-        if (headers.isEmpty()) {
+
+        suspend fun executeWrite(explicitAuthorizer: RisingStonesRequestAuthorizer?): EnvelopeDto {
+            val envelope = try {
+                execClient.executeEnvelope(
+                    request = request,
+                    capability = RisingStonesCapability.ForumWrite,
+                    requirement = RisingStonesAuthenticationRequirement.Required,
+                    strictSuccess = true,
+                    explicitAuthorizer = explicitAuthorizer,
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: RisingStonesAuthenticationRequiredException) {
+                throw AdventureReviewException.AuthenticationRequired
+            } catch (_: RisingStonesIdentityConflictException) {
+                throw AdventureReviewException.IdentityConflict
+            } catch (_: RisingStonesApiException) {
+                throw AdventureReviewException.MissingPayload("envelope")
+            } catch (error: RisingStonesHttpException.ServerResponse) {
+                when {
+                    RisingStonesIdentityConflictDetector.isIdentityConflictBody(error.responseBody, json) ->
+                        throw AdventureReviewException.IdentityConflict
+                    RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(error.statusCode) ||
+                        RisingStonesAuthFailureDetector.isAuthenticationFailureBody(error.responseBody, json) ->
+                        throw AdventureReviewException.AuthenticationRequired
+                    else -> throw error
+                }
+            } catch (error: RisingStonesEndpointException) {
+                when {
+                    RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ->
+                        throw AdventureReviewException.IdentityConflict
+                    RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json) ->
+                        throw AdventureReviewException.AuthenticationRequired
+                    else -> throw error
+                }
+            } catch (error: RisingStonesHttpException) {
+                when {
+                    RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ->
+                        throw AdventureReviewException.IdentityConflict
+                    RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json) ->
+                        throw AdventureReviewException.AuthenticationRequired
+                    else -> throw error
+                }
+            }
+            if (envelope.isIdentityConflict) {
+                throw AdventureReviewException.IdentityConflict
+            }
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope.code, envelope.message)) {
+                throw AdventureReviewException.AuthenticationRequired
+            }
+            val dto = EnvelopeDto(envelope.code, envelope.message, envelope.json["data"])
+            requireSuccess(dto)
+            return dto
+        }
+
+        if (RisingStonesCapability.ForumWrite in provider.capabilities) {
+            return executeWrite(explicitAuthorizer = null)
+        }
+
+        val explicitProvider = provider as? RisingStonesExplicitCapabilityProvider
+            ?: throw AdventureReviewException.AuthenticationRequired
+        if (!explicitProvider.canAttemptCapability(RisingStonesCapability.ForumWrite)) {
             throw AdventureReviewException.AuthenticationRequired
         }
-        val response = client.execute(
-            RisingStonesApiRequest(
+        val attempt = explicitProvider.beginCapabilityAttempt(
+            RisingStonesRequestContext(
                 path = path,
-                method = RisingStonesHttpMethod.Post,
-                query = query,
-                headers = headers,
-                body = bodyBytes,
-                contentType = "application/x-www-form-urlencoded; charset=utf-8",
+                requirement = RisingStonesAuthenticationRequirement.Required,
+                capability = RisingStonesCapability.ForumWrite,
             ),
-        )
-        if (response.statusCode in setOf(401, 403)) {
-            throw AdventureReviewException.AuthenticationRequired
+        ) ?: throw AdventureReviewException.AuthenticationRequired
+        try {
+            val dto = executeWrite(explicitAuthorizer = attempt.authorizer)
+            if (!attempt.complete()) {
+                throw AdventureReviewException.AuthenticationRequired
+            }
+            return dto
+        } finally {
+            attempt.close()
         }
-        if (response.statusCode !in 200..299) {
-            throw RisingStonesHttpException.ServerResponse(response.statusCode, response.body)
-        }
-        val envelope = decodeEnvelope(response.body)
-        if (envelope.code == 10105) {
-            throw AdventureReviewException.IdentityConflict
-        }
-        return envelope
     }
 
     private suspend fun submit(
@@ -598,6 +643,9 @@ class AdventureReviewApiService(
             postForm(BASE_PATH + endpoint, fields)
         } catch (error: CancellationException) {
             throw error
+        } catch (error: AdventureReviewException.MissingPayload) {
+            if (error.field == "envelope") throw AdventureReviewException.PublishUnconfirmed
+            throw error
         } catch (error: AdventureReviewException) {
             throw error
         } catch (_: SerializationException) {
@@ -607,7 +655,8 @@ class AdventureReviewApiService(
         val created = runCatching {
             envelope.data?.let { json.decodeFromJsonElement<CreatedDto>(it) }
         }.getOrNull()
-        return created?.id?.intValue?.takeIf { it > 0 }
+        val directId = (envelope.data as? JsonPrimitive)?.intValue
+        return created?.id?.intValue ?: directId
             ?: throw AdventureReviewException.PublishUnconfirmed
     }
 
@@ -618,27 +667,9 @@ class AdventureReviewApiService(
     }
 
     private fun requireSuccess(envelope: EnvelopeDto) {
-        if (!RisingStonesResponsePolicy.accepts(envelope.code)) {
+        if (!RisingStonesResponsePolicy.isStrictSuccess(envelope.code)) {
             throw AdventureReviewException.Business(envelope.code, envelope.msg)
         }
-    }
-
-    private suspend fun RisingStonesRequestAuthorizer?.buildHeaders(
-        path: String,
-        requirement: RisingStonesAuthenticationRequirement,
-        capability: RisingStonesCapability? = null,
-    ): Map<String, String> {
-        if (this == null) return emptyMap()
-        val headers = linkedMapOf<String, String>()
-        authorize(
-            context = RisingStonesRequestContext(
-                path = path,
-                requirement = requirement,
-                capability = capability,
-            ),
-            sink = RisingStonesHeaderSink(headers::put),
-        )
-        return headers
     }
 
     private fun List<AdventureReviewMention>.atInfoFormFields(): List<Pair<String, String>> {
@@ -655,11 +686,7 @@ class AdventureReviewApiService(
 
     companion object {
         private const val BASE_PATH = "api/home/adventureReview/"
-        private const val TOKEN_PATH = "api/common/getCOSTokenI"
-        private const val IMAGE_CHANNEL = "adventure"
         private const val CATEGORY_LIMIT = 15
-
-        private val secureRandom = SecureRandom()
 
         private fun q(name: String, value: Any?) =
             RisingStonesApiQueryItem(name, value?.toString())
@@ -670,28 +697,7 @@ class AdventureReviewApiService(
             return if (rowCount >= limit.coerceAtLeast(1)) loaded + 1 else loaded
         }
 
-        private fun encodeForm(fields: List<Pair<String, String>>): String =
-            fields.joinToString("&") { (name, value) ->
-                "${URLEncoder.encode(name, StandardCharsets.UTF_8.name())}=" +
-                    URLEncoder.encode(value, StandardCharsets.UTF_8.name())
-            }
-
-        private fun temporarySessionId(): String =
-            UUID.randomUUID().toString().replace("-", "").take(16)
-
-        private fun randomHex(length: Int): String {
-            val bytes = ByteArray((length + 1) / 2)
-            secureRandom.nextBytes(bytes)
-            return bytes.joinToString("") { "%02x".format(it) }.take(length)
-        }
-
-        private fun isValidKeyDirectory(dir: String): Boolean =
-            dir.startsWith("adventure/") &&
-                dir.split('/').all { segment ->
-                    segment.isNotEmpty() &&
-                        segment !in setOf(".", "..") &&
-                        segment.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in ".-_" }
-                }
+        private fun temporarySessionId(): String = RisingStonesTempSuid.newTempSuid()
 
         private fun isValidMentionIdentity(value: String): Boolean =
             value.isNotBlank() && value.none(Char::isISOControl)
@@ -716,9 +722,7 @@ private data class EnvelopeDto(
     val code: Int? = null,
     val msg: String? = null,
     val data: JsonElement? = null,
-) {
-    fun isAuthenticationFailure(): Boolean = code in setOf(401, 403, 10001, 10003, 10004, 10005, 10403)
-}
+)
 
 @Serializable
 private data class RowsDto<Row>(
@@ -1005,9 +1009,6 @@ private fun JsonObject.nonControlString(key: String): String? =
     this[key].stringValue?.takeIf { it.none(Char::isISOControl) }
 
 private fun String?.nonEmpty(): String? = this?.trim()?.takeIf(String::isNotEmpty)
-
-private fun Exception.isHttpAuthFailure(): Boolean =
-    this is RisingStonesHttpException.ServerResponse && statusCode in setOf(401, 403)
 
 private fun String?.risingStonesInstant(): Instant? {
     val value = nonEmpty() ?: return null

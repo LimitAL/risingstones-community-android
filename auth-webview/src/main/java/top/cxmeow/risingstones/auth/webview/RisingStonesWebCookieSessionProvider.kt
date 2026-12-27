@@ -22,7 +22,8 @@ import top.cxmeow.risingstones.core.auth.RisingStonesCapability
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionState
 import top.cxmeow.risingstones.network.RisingStonesApiException
-import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesSessionValidator
 
 class RisingStonesWebCookieSessionProvider(
@@ -180,7 +181,12 @@ class RisingStonesWebCookieSessionProvider(
             .firstOrNull()
             ?.let(::prerequisiteFor)
             ?: return@withLock null
-        if (prerequisite !in setOf(RisingStonesCapability.GuildRead, RisingStonesCapability.DynamicRead)) {
+        if (prerequisite !in setOf(
+                RisingStonesCapability.GuildRead,
+                RisingStonesCapability.DynamicRead,
+                RisingStonesCapability.GlamourAuthenticated,
+            )
+        ) {
             return@withLock null
         }
         if (requestedCapabilities.isEmpty() || requestedCapabilities.any {
@@ -287,16 +293,25 @@ class RisingStonesWebCookieSessionProvider(
             RisingStonesCapability.DailySignIn,
             RisingStonesCapability.ForumWrite,
             RisingStonesCapability.RecruitmentWrite,
-            RisingStonesCapability.ForumImageUpload -> RisingStonesCapability.AccountRead
+            RisingStonesCapability.ForumImageUpload,
+            RisingStonesCapability.AvatarImageUpload,
+            RisingStonesCapability.RecruitmentImageUpload,
+            RisingStonesCapability.Settings,
+            RisingStonesCapability.Safety -> RisingStonesCapability.AccountRead
             RisingStonesCapability.GuildWrite,
             RisingStonesCapability.GuildImageUpload -> RisingStonesCapability.GuildRead
             RisingStonesCapability.DynamicWrite,
             RisingStonesCapability.DynamicImageUpload -> RisingStonesCapability.DynamicRead
+            RisingStonesCapability.GlamourWrite -> RisingStonesCapability.GlamourAuthenticated
             else -> null
         }
 
     private fun invalidateMissingReadPrerequisites(capabilities: Set<RisingStonesCapability>) {
-        setOf(RisingStonesCapability.GuildRead, RisingStonesCapability.DynamicRead)
+        setOf(
+            RisingStonesCapability.GuildRead,
+            RisingStonesCapability.DynamicRead,
+            RisingStonesCapability.GlamourAuthenticated,
+        )
             .filterNot(capabilities::contains)
             .forEach { prerequisite ->
                 prerequisiteGenerations[prerequisite] = (prerequisiteGenerations[prerequisite] ?: 0L) + 1L
@@ -396,32 +411,23 @@ fun interface RisingStonesCredentialRejectionClassifier {
     companion object {
         val Default = RisingStonesCredentialRejectionClassifier { error ->
             error.causeChain().any { cause ->
-                val code = (cause as? RisingStonesApiException)?.code
-                !RisingStonesResponsePolicy.accepts(code) && (code in AuthenticationFailureCodes ||
-                    AuthenticationFailureMessages.any(
-                        cause.message.orEmpty().lowercase()::contains,
-                    ))
+                when (cause) {
+                    is RisingStonesHttpException.ServerResponse ->
+                        RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(cause.statusCode) ||
+                            RisingStonesAuthFailureDetector.isAuthenticationFailureBody(cause.responseBody)
+                    is RisingStonesApiException ->
+                        RisingStonesAuthFailureDetector.isAuthenticationFailure(
+                            code = cause.code,
+                            message = cause.message,
+                        )
+                    else ->
+                        RisingStonesAuthFailureDetector.isAuthenticationFailure(
+                            code = null,
+                            message = cause.message,
+                        )
+                }
             }
         }
-
-        private val AuthenticationFailureCodes = setOf(
-            401,
-            403,
-            10001,
-            10003,
-            10004,
-            10005,
-            10403,
-        )
-        private val AuthenticationFailureMessages = setOf(
-            "请先登录",
-            "未登录",
-            "登录失效",
-            "登录过期",
-            "session is not valid",
-            "session expired",
-            "unauthorized",
-        )
     }
 }
 

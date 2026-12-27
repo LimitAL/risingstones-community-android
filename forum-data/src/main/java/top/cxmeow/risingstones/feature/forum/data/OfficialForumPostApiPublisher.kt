@@ -1,7 +1,5 @@
 package top.cxmeow.risingstones.feature.forum.data
 
-import java.net.URLEncoder
-import java.util.UUID
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
@@ -14,7 +12,7 @@ class OfficialForumPostApiPublisher(
     private val client:RisingStonesPublicApiClient,
     private val sessions:RisingStonesSessionProvider,
     private val json:Json=Json{ignoreUnknownKeys=true},
-    private val temporarySessionId:()->String={UUID.randomUUID().toString()},
+    private val temporarySessionId:()->String=RisingStonesTempSuid::newTempSuid,
 ):OfficialForumPostPublisher {
     override suspend fun createPost(draft:OfficialForumPostCreateDraft):OfficialForumPostCreateResult {
         require(draft.partId>0 && draft.partId !in OfficialForumPostRules.officialOnlyPartIds)
@@ -30,13 +28,11 @@ class OfficialForumPostApiPublisher(
                 attempt.authorizer.authorize(context,RisingStonesHeaderSink{key,value->headers[key]=value})
                 currentCoroutineContext().ensureActive()
                 if(!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent()!=true)throw OfficialForumPostRejectedException("Posting session changed before sending")
-                fun encoded(value:String)=URLEncoder.encode(value,"UTF-8").replace("+","%20").replace("*","%2A").replace("%7E","~")
-                fun pair(key:String,value:String)=encoded(key)+"="+encoded(value)
                 val queryTemporaryId=temporarySessionId()
-                val fields=listOf("id" to "","updated_at" to "","type" to "1","part_id" to draft.partId.toString(),"title" to draft.title,"is_share" to "0","content" to draft.contentHtml,"scope" to "1","cover_pic" to "","has_vote" to "0","tempsuid" to temporarySessionId())
-                val response=client.execute(RisingStonesApiRequest(context.path,RisingStonesHttpMethod.Post,
-                    query=listOf(RisingStonesApiQueryItem("tempsuid",queryTemporaryId)),headers=headers,
-                    body=fields.joinToString("&"){pair(it.first,it.second)}.toByteArray(Charsets.UTF_8),contentType="application/x-www-form-urlencoded; charset=UTF-8"))
+                val fields=listOf("id" to "","updated_at" to "","type" to "1","part_id" to draft.partId.toString(),"title" to draft.title,"is_share" to "0","content" to draft.contentHtml,"scope" to "1","cover_pic" to "","has_vote" to "0",RisingStonesTempSuid.ParameterName to temporarySessionId())
+                val response=client.execute(RisingStonesApiRequest.formPost(context.path,
+                    query=listOf(RisingStonesApiQueryItem(RisingStonesTempSuid.ParameterName,queryTemporaryId)),
+                    fields=fields,headers=headers))
                 currentCoroutineContext().ensureActive()
                 if(!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent()!=true)throw kotlinx.coroutines.CancellationException("Posting session changed")
                 if(response.statusCode==401 || response.statusCode==403)throw OfficialForumPostRejectedException("Posting authorization refused")

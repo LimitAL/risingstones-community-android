@@ -63,30 +63,30 @@ class PersonalDataDashboardApiTest {
                 {"total_times":100,"succ_rate":1,"sea_times":100,"max_sea_score":99999}]"""))
     }
 
-    @Test fun glamourOverviewMapsFantasiaDyesAndProjectionsWithoutSummingRows() = runTest {
-        assertEquals(PersonalDataDashboardData.GlamourSummary(GlamourOverview(4, 21, 302)),
+    @Test fun glamourOverviewSumsFantasiaDyesAndProjectionsAcrossRows() = runTest {
+        assertEquals(PersonalDataDashboardData.GlamourSummary(GlamourOverview(104, 121, 402)),
             fetch(PersonalDataDashboardSectionKind.GlamourSummary, """[
                 {"washing_num":"4","color_times":21,"vanity_times":"302"},
                 {"washing_num":100,"color_times":100,"vanity_times":100}]"""))
     }
 
-    @Test fun savageOverviewRetainsHoursAndDoesNotConvertOrAggregateThem() = runTest {
-        assertEquals(PersonalDataDashboardData.SavageSummary(SavageOverview(12, 48, 17, 19.5)),
+    @Test fun savageOverviewRetainsHoursAndAggregatesAcrossRows() = runTest {
+        assertEquals(PersonalDataDashboardData.SavageSummary(SavageOverview(13, 48, 17, 3619.5)),
             fetch(PersonalDataDashboardSectionKind.SavageSummary, """[
                 {"territory_num":"12","enter_num":48,"finish_times":"17","elapsed_time":"19.5"},
                 {"territory_num":1,"elapsed_time":3600}]"""))
     }
 
-    @Test fun emptyFirstSummaryObjectsKeepUnknownFieldsInsteadOfBorrowingLaterRows() = runTest {
+    @Test fun emptyFirstSummaryObjectsKeepUnknownForFishingWhileAggregatingSavageAndGlamour() = runTest {
         assertEquals(PersonalDataDashboardData.FishingSummary(FishingOverview(null, null, null, null)),
             fetch(PersonalDataDashboardSectionKind.FishingSummary, """[{}, {"total_times":100,"succ_rate":1}]"""))
-        assertEquals(PersonalDataDashboardData.GlamourSummary(GlamourOverview(null, null, null)),
+        assertEquals(PersonalDataDashboardData.GlamourSummary(GlamourOverview(100, null, null)),
             fetch(PersonalDataDashboardSectionKind.GlamourSummary, """[{}, {"washing_num":100}]"""))
-        assertEquals(PersonalDataDashboardData.SavageSummary(SavageOverview(null, null, null, null)),
+        assertEquals(PersonalDataDashboardData.SavageSummary(SavageOverview(null, null, null, 100.0)),
             fetch(PersonalDataDashboardSectionKind.SavageSummary, """[{}, {"elapsed_time":100}]"""))
     }
 
-    @Test fun invalidSummaryNumbersRemainUnknownRatherThanZeroOrNonFiniteValues() = runTest {
+    @Test fun invalidSummaryNumbersRemainUnknownWhilePercentagePointsOverOneNormalize() = runTest {
         for (raw in listOf("null", "false", "{}", "[]", "\"\"", "\"NaN\"", "\"Infinity\"", "-1", "1e999")) {
             assertEquals(PersonalDataDashboardData.FishingSummary(FishingOverview(null, null, null, null)),
                 fetch(PersonalDataDashboardSectionKind.FishingSummary,
@@ -100,7 +100,10 @@ class PersonalDataDashboardApiTest {
         }
         val fraction = fetch(PersonalDataDashboardSectionKind.FishingSummary,
             """[{"succ_rate":84.5,"total_times":1.5,"sea_times":9223372036854775808}]""") as PersonalDataDashboardData.FishingSummary
-        assertEquals(FishingOverview(null, null, null, null), fraction.record)
+        assertEquals(FishingOverview(null, 0.845, null, null), fraction.record)
+        val overHundred = fetch(PersonalDataDashboardSectionKind.FishingSummary,
+            """[{"succ_rate":100.01}]""") as PersonalDataDashboardData.FishingSummary
+        assertEquals(FishingOverview(null, null, null, null), overHundred.record)
     }
 
     @Test fun rankingSectionsReuseTheExistingTypedReadWithoutCroppingOrExtraGets() = runTest {
@@ -288,25 +291,27 @@ class PersonalDataDashboardApiTest {
         assertEquals(1, session.refreshes)
         assertEquals(listOf("Fixture browser UA", "Fixture browser UA"), transport.requests.map { it.headers["User-Agent"] })
         val exhausted = DashboardSession()
-        val retry = DashboardTransport { _, count -> if (count == 1) envelope("{}", 401) else envelope("""{"code":10001}""") }
+        val retry = DashboardTransport { _, count -> if (count == 1) envelope("{}", 401) else envelope("""{"code":10403,"msg":"请先登录"}""") }
         assertAuthentication { service(retry, exhausted).fetchDashboardSection(PersonalDataDashboardSectionKind.SavageSummary) }
         assertEquals(1, exhausted.refreshes)
         assertEquals(2, retry.requests.size)
     }
 
-    @Test fun acceptedCodeRetainsPayloadValidationAndBusinessErrorsStaySanitized() = runTest {
+    @Test fun strictSuccessRejects10002AndRetainsPayloadValidationAndSanitizedErrors() = runTest {
         val session = DashboardSession()
-        val transport = DashboardTransport { _, _ -> envelope("""{"code":10002,"msg":"未登录","data":[]}""") }
+        val transport = DashboardTransport { _, _ -> envelope("""{"code":10000,"msg":"未登录","data":[]}""") }
         for (section in endpoints.keys) assertEquals(emptySections[section], service(transport, session).fetchDashboardSection(section))
         assertEquals(0, session.refreshes)
-        assertMissing { service(DashboardTransport { _, _ -> envelope("""{"code":10002}""") }).fetchDashboardSection(PersonalDataDashboardSectionKind.OceanFishing) }
-        try {
-            service(DashboardTransport { _, _ -> envelope("""{"code":12345,"msg":"PRIVATE_RESPONSE"}""") })
-                .fetchDashboardSection(PersonalDataDashboardSectionKind.OceanFishing)
-            fail("Expected business failure")
-        } catch (failure: PersonalDataException.Business) {
-            assertEquals(12345, failure.code)
-            assertFalse(failure.toString().contains("PRIVATE_RESPONSE"))
+        assertMissing { service(DashboardTransport { _, _ -> envelope("""{"code":10000}""") }).fetchDashboardSection(PersonalDataDashboardSectionKind.OceanFishing) }
+        for (code in listOf(10002, 12345)) {
+            try {
+                service(DashboardTransport { _, _ -> envelope("""{"code":$code,"msg":"PRIVATE_RESPONSE"}""") })
+                    .fetchDashboardSection(PersonalDataDashboardSectionKind.OceanFishing)
+                fail("Expected business failure")
+            } catch (failure: PersonalDataException.Business) {
+                assertEquals(code, failure.code)
+                assertFalse(failure.toString().contains("PRIVATE_RESPONSE"))
+            }
         }
     }
 

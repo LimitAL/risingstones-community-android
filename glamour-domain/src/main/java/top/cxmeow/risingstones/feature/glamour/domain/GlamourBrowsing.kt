@@ -1,7 +1,12 @@
 package top.cxmeow.risingstones.feature.glamour.domain
 
 data class GlamourTag(val id: Int, val name: String)
-data class GlamourTagCategory(val id: Int, val name: String, val tags: List<GlamourTag>)
+data class GlamourTagCategory @JvmOverloads constructor(
+    val id: Int,
+    val name: String,
+    val tags: List<GlamourTag>,
+    val code: String = "",
+)
 data class GlamourTribe(val id: Int, val raceId: Int, val name: String)
 
 data class GlamourBrowseRequest(

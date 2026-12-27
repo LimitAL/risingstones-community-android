@@ -82,15 +82,19 @@ class OfficialForumInteractionReadTest {
     }
 
     @Test
-    fun acceptedCodesStillRequireTheExistingDetailPayloadAndIdentifier() {
-        for (code in listOf(10000, 10002)) {
-            for (payload in listOf("null", "{}")) {
-                assertThrows(OfficialForumException.MissingPayload::class.java) {
-                    runBlocking {
-                        DetailTransport("""{"code":$code,"data":$payload}""")
-                            .service().fetchPostInteraction(42)
-                    }
+    fun strictSuccessStillRequiresTheExistingDetailPayloadAndIdentifier() {
+        for (payload in listOf("null", "{}")) {
+            assertThrows(OfficialForumException.MissingPayload::class.java) {
+                runBlocking {
+                    DetailTransport("""{"code":10000,"data":$payload}""")
+                        .service().fetchPostInteraction(42)
                 }
+            }
+        }
+        assertThrows(OfficialForumException.Business::class.java) {
+            runBlocking {
+                DetailTransport("""{"code":10002,"data":{"id":42}}""")
+                    .service().fetchPostInteraction(42)
             }
         }
     }

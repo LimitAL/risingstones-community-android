@@ -31,10 +31,16 @@ import top.cxmeow.risingstones.feature.glamour.domain.GlamourListSource
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourListingSummary
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourProfileStatistics
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourRace
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendationQuery
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendationService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendations
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendationsState
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourSearchSelection
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionService
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourTagCategory
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourTribe
+import top.cxmeow.risingstones.feature.glamour.domain.glamourGraphemeLength
 
 data class GlamourUiState(
     val source: GlamourListSource = GlamourListSource.Community,
@@ -112,7 +118,12 @@ class GlamourViewModel(
     private val browsingService = service as? GlamourBrowsingService
     private val mutableBrowsingState = MutableStateFlow(GlamourBrowsingUiState())
     private val collectionService = service as? GlamourCollectionService
+    private val submissionService = service as? GlamourSubmissionService
+    private val recommendationService = service as? GlamourRecommendationService
     private val mutableInteractionState = MutableStateFlow(GlamourInteractionUiState())
+    private val mutableRecommendationsState = MutableStateFlow<GlamourRecommendationsState>(
+        GlamourRecommendationsState.Idle,
+    )
     private var interactionEpoch = 0L
     private var favoritePickerGeneration = 0L
     private var favoritePickerJob: Job? = null
@@ -128,13 +139,17 @@ class GlamourViewModel(
     private var listJob: Job? = null
     private var listGeneration = 0L
     private var detailJob: Job? = null
+    private var recommendationsJob: Job? = null
     val state: StateFlow<GlamourUiState> = mutableState.asStateFlow()
     val browsingState: StateFlow<GlamourBrowsingUiState> = mutableBrowsingState.asStateFlow()
     val interactionState: StateFlow<GlamourInteractionUiState> = mutableInteractionState.asStateFlow()
+    val recommendationsState: StateFlow<GlamourRecommendationsState> =
+        mutableRecommendationsState.asStateFlow()
     val canManageFolders: Boolean get() = profileAuthor == null
     val supportsCollectionManagement: Boolean get() = collectionService != null
     val supportsBrowsing: Boolean get() = browsingService != null
     val hasCommunityIdentity: Boolean get() = service.hasCommunityIdentity
+    val canWriteGlamour: Boolean get() = submissionService?.canWriteGlamour == true
 
     init {
         if (hasCommunityIdentity) {
@@ -416,6 +431,8 @@ class GlamourViewModel(
 
     fun clearSelection() {
         detailJob?.cancel()
+        recommendationsJob?.cancel()
+        mutableRecommendationsState.value = GlamourRecommendationsState.Idle
         resetCouponPresentation(null)
         mutableState.update {
             it.copy(
@@ -437,6 +454,8 @@ class GlamourViewModel(
 
     private fun loadDetail(id: Int, preserveContent: Boolean) {
         detailJob?.cancel()
+        recommendationsJob?.cancel()
+        mutableRecommendationsState.value = GlamourRecommendationsState.Idle
         val favoriteRevision = favoriteMutationRevision
         detailJob = viewModelScope.launch {
             mutableState.update {
@@ -463,6 +482,9 @@ class GlamourViewModel(
                     )
                     else it
                 }
+                if (mutableState.value.selectedId == id) {
+                    loadRecommendationsIfAvailable(detail)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
@@ -476,6 +498,71 @@ class GlamourViewModel(
                 }
             }
         }
+    }
+
+    private fun loadRecommendationsIfAvailable(detail: GlamourDetail) {
+        val recommender = recommendationService ?: run {
+            mutableRecommendationsState.value = GlamourRecommendationsState.Hidden
+            return
+        }
+        val query = GlamourRecommendationQuery.from(detail) ?: run {
+            mutableRecommendationsState.value = GlamourRecommendationsState.Hidden
+            return
+        }
+        recommendationsJob?.cancel()
+        mutableRecommendationsState.value = GlamourRecommendationsState.Loading
+        recommendationsJob = viewModelScope.launch {
+            try {
+                val rows = recommender.fetchRecommendedGlamours(query)
+                currentCoroutineContext().ensureActive()
+                if (mutableState.value.selectedId != detail.id) return@launch
+                val selected = GlamourRecommendations.select(rows, excludingId = detail.id)
+                mutableRecommendationsState.value = if (selected.isEmpty()) {
+                    GlamourRecommendationsState.Hidden
+                } else {
+                    GlamourRecommendationsState.Loaded(selected)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                currentCoroutineContext().ensureActive()
+                if (mutableState.value.selectedId == detail.id) {
+                    mutableRecommendationsState.value = GlamourRecommendationsState.Hidden
+                }
+            }
+        }
+    }
+
+    fun togglePin(id: Int) = mutate(id) {
+        val submission = submissionService ?: return@mutate
+        submission.toggleGlamourPin(id)
+        currentCoroutineContext().ensureActive()
+        mutableState.update { state ->
+            val target = state.items.firstOrNull { it.id == id } ?: return@update state
+            val updatedTarget = target.copy(isPinned = !target.isPinned)
+            val remaining = state.items.filterNot { it.id == id }
+            val reordered = if (updatedTarget.isPinned) {
+                listOf(updatedTarget) + remaining.filter { it.isPinned } + remaining.filterNot { it.isPinned }
+            } else {
+                val pinned = remaining.filter { it.isPinned }
+                val unpinned = listOf(updatedTarget) + remaining.filterNot { it.isPinned }
+                pinned + unpinned
+            }
+            state.copy(items = reordered)
+        }
+    }
+
+    fun deleteGlamour(id: Int, onSuccess: () -> Unit = {}) = mutate(id) {
+        val submission = submissionService ?: return@mutate
+        submission.deleteGlamour(id)
+        currentCoroutineContext().ensureActive()
+        mutableState.update { state ->
+            state.copy(items = state.items.filterNot { it.id == id })
+        }
+        if (mutableState.value.selectedId == id) {
+            clearSelection()
+        }
+        onSuccess()
     }
 
     fun toggleLike(id: Int) = mutate(id) {
@@ -801,7 +888,7 @@ class GlamourViewModel(
 
     private fun validatedFolderName(name: String): String? {
         val trimmed = name.trim()
-        if (trimmed.length in 1..GlamourFolderNameMaximumLength) return trimmed
+        if (glamourGraphemeLength(trimmed) in 1..GlamourFolderNameMaximumLength) return trimmed
         mutableState.update { it.copy(folderMutationError = "Favorite folder name must contain 1 to $GlamourFolderNameMaximumLength characters") }
         return null
     }
@@ -1091,6 +1178,7 @@ class GlamourViewModel(
         favoriteMutations.clear()
         favoriteMutationRevision = 0
         mutableInteractionState.value = GlamourInteractionUiState()
+        mutableRecommendationsState.value = GlamourRecommendationsState.Idle
         nextPageTime = null
         catalogLoaded = false
         mutableBrowsingState.value = GlamourBrowsingUiState()

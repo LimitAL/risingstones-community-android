@@ -1,87 +1,168 @@
 package top.cxmeow.risingstones.feature.glamour.data
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.OffsetDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import top.cxmeow.risingstones.core.auth.RisingStonesAuthenticationRequirement
 import top.cxmeow.risingstones.core.auth.RisingStonesCapability
+import top.cxmeow.risingstones.core.auth.RisingStonesCapabilityAttempt
+import top.cxmeow.risingstones.core.auth.RisingStonesExplicitCapabilityProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesHeaderSink
 import top.cxmeow.risingstones.core.auth.RisingStonesIdentityConflictResolver
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestContext
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.arrayValue
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.asFlexibleInt
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.element
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.flexibleIntList
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.httpsOnlyUrl
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.intArray
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.intValue
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.objectValue
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.parseDate
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.q
+import top.cxmeow.risingstones.feature.glamour.data.GlamourJsonHelpers.stringValue
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourAccessory
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourAccessorySearchResult
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourAuthor
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourAuthorProfile
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowsePage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowseRequest
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowsingService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourCollectionService
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourDetail
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourDetailTag
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourDye
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourDyeGroup
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourEquipment
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourEquipmentSearchResult
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourException
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionExchangedPage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionGoodsPage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionListPage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionListQuery
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionPeriod
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionPointsRecordPage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionSeasonService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionShippingAddress
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionSignUpCondition
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFashionStylistStatus
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourFavoriteFolder
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourFolderNameMaximumLength
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourGlassesSearchGroup
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourImageUpload
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourJob
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourListPage
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourListRequest
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourListSource
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourListingSummary
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourProfileStatistics
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourAuthorProfile
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourRace
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendationQuery
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourRecommendationService
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourSearchSelection
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowseRequest
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowsePage
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourBrowsingService
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourCollectionService
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourFolderNameMaximumLength
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionEligibility
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionEquipment
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionEquipmentPage
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionEquipmentQuery
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionRequest
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionService
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionSource
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourSubmissionUnconfirmedException
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourTag
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourTagCategory
-import top.cxmeow.risingstones.feature.glamour.domain.GlamourTribe
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourTransportException
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourTribe
+import top.cxmeow.risingstones.feature.glamour.domain.glamourGraphemeLength
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesFormEncoding
 import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
+import top.cxmeow.risingstones.network.RisingStonesImageUploader
+import top.cxmeow.risingstones.network.RisingStonesImageUploading
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
 
-class GlamourApiService(
+class GlamourApiService @JvmOverloads constructor(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider?,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
-    private val temporarySessionId: String = UUID.randomUUID().toString(),
-) : GlamourBrowsingService, GlamourCollectionService {
+    private val temporarySessionId: String? = null,
+    private val imageUploader: RisingStonesImageUploading? = sessionProvider?.let {
+        RisingStonesImageUploader(client = client, sessionProvider = it, json = json)
+    },
+) : GlamourBrowsingService,
+    GlamourCollectionService,
+    GlamourSubmissionService,
+    GlamourFashionSeasonService,
+    GlamourRecommendationService {
+
+    private fun nextTempSuid(): String = temporarySessionId ?: RisingStonesTempSuid.newTempSuid()
+
+    private val submissionDelegate = GlamourSubmissionApiDelegate(
+        json = json,
+        nextTempSuid = ::nextTempSuid,
+        imageUploader = imageUploader,
+        performRead = { strictSuccess, requireAuth, request ->
+            perform(
+                singleAttemptRelation = false,
+                strictSuccess = strictSuccess,
+                requireAuth = requireAuth,
+                request = request,
+            )
+        },
+        performWrite = ::performWrite,
+        parseImageUrls = ::imageUrls,
+    )
+
+    private val fashionDelegate = GlamourFashionApiDelegate(
+        nextTempSuid = ::nextTempSuid,
+        performRead = { strictSuccess, requireAuth, request ->
+            perform(
+                singleAttemptRelation = false,
+                strictSuccess = strictSuccess,
+                requireAuth = requireAuth,
+                request = request,
+            )
+        },
+        performWrite = ::performWrite,
+        parseListing = ::listing,
+    )
+
     override val hasCommunityIdentity: Boolean
         get() = sessionProvider?.capabilities?.contains(
             RisingStonesCapability.GlamourAuthenticated,
         ) == true
 
+    override val canWriteGlamour: Boolean
+        get() = sessionProvider?.let { provider ->
+            RisingStonesCapability.GlamourWrite in provider.capabilities ||
+                (provider as? RisingStonesExplicitCapabilityProvider)
+                    ?.canAttemptCapability(RisingStonesCapability.GlamourWrite) == true
+        } == true
+
     override suspend fun fetchGlamours(request: GlamourListRequest): GlamourListPage = listPage(request, null).page
 
     override suspend fun fetchBrowsePage(request: GlamourBrowseRequest): GlamourBrowsePage {
         require(request.tagIds.all { it > 0 } && request.tribeId?.let { it > 0 } != false)
-        if (request.following) require(request.listing.source == GlamourListSource.Community &&
-            request.listing.search == null && request.listing.filter == top.cxmeow.risingstones.feature.glamour.domain.GlamourFilter() &&
-            request.listing.authorId.isNullOrBlank() &&
-            request.tagIds.isEmpty() && request.tribeId == null)
+        if (request.following) require(
+            request.listing.source == GlamourListSource.Community &&
+                request.listing.search == null &&
+                request.listing.authorId.isNullOrBlank(),
+        )
         if (request.tagIds.isNotEmpty()) require(request.listing.search == null)
         if (request.tribeId != null) require(
             request.listing.source == GlamourListSource.Community && request.listing.search == null,
@@ -90,31 +171,48 @@ class GlamourApiService(
     }
 
     override suspend fun fetchTagCategories(): List<GlamourTagCategory> {
-        val data = perform { headers -> RisingStonesApiRequest("api/home/glamour/tagList", headers = headers) }
-            .objectValue("data") ?: throw GlamourException.MissingPayload
+        val data = perform(strictSuccess = true) { headers ->
+            RisingStonesApiRequest(
+                "api/home/glamour/tagList",
+                query = listOf(q("tempsuid", nextTempSuid())),
+                headers = headers,
+            )
+        }.objectValue("data") ?: throw GlamourException.MissingPayload
         val categories = data["categories"] as? JsonArray ?: throw GlamourException.MissingPayload
         return categories.map { it as? JsonObject ?: throw GlamourException.MissingPayload }
             .sortedBy { it.intValue("sort") ?: 0 }.map { category ->
                 val tags = category["tags"] as? JsonArray ?: throw GlamourException.MissingPayload
-                GlamourTagCategory(category.intValue("id") ?: throw GlamourException.MissingPayload,
-                    category.stringValue("name") ?: throw GlamourException.MissingPayload,
-                    tags.map { it as? JsonObject ?: throw GlamourException.MissingPayload }
+                GlamourTagCategory(
+                    id = category.intValue("id") ?: throw GlamourException.MissingPayload,
+                    name = category.stringValue("name") ?: throw GlamourException.MissingPayload,
+                    tags = tags.map { it as? JsonObject ?: throw GlamourException.MissingPayload }
                         .sortedBy { it.intValue("sort") ?: 0 }.map { tag ->
-                            GlamourTag(tag.intValue("id") ?: throw GlamourException.MissingPayload,
-                                tag.stringValue("name") ?: throw GlamourException.MissingPayload)
-                        })
+                            GlamourTag(
+                                id = tag.intValue("id") ?: throw GlamourException.MissingPayload,
+                                name = tag.stringValue("name") ?: throw GlamourException.MissingPayload,
+                            )
+                        },
+                    code = category.stringValue("code").orEmpty(),
+                )
             }
     }
 
     override suspend fun fetchTribes(): List<GlamourTribe> {
-        val data = perform { headers -> RisingStonesApiRequest("api/home/gameData/tribeList", headers = headers) }
-            .objectValue("data") ?: throw GlamourException.MissingPayload
+        val data = perform(strictSuccess = true) { headers ->
+            RisingStonesApiRequest(
+                "api/home/gameData/tribeList",
+                query = listOf(q("tempsuid", nextTempSuid())),
+                headers = headers,
+            )
+        }.objectValue("data") ?: throw GlamourException.MissingPayload
         val rows = data["list"] as? JsonArray ?: throw GlamourException.MissingPayload
         return rows.map { it as? JsonObject ?: throw GlamourException.MissingPayload }
             .sortedBy { it.intValue("sort") ?: 0 }.map { tribe ->
-                GlamourTribe(tribe.intValue("id") ?: throw GlamourException.MissingPayload,
-                    tribe.intValue("race_id") ?: throw GlamourException.MissingPayload,
-                    tribe.stringValue("name") ?: throw GlamourException.MissingPayload)
+                GlamourTribe(
+                    id = tribe.intValue("id") ?: throw GlamourException.MissingPayload,
+                    raceId = tribe.intValue("race_id") ?: throw GlamourException.MissingPayload,
+                    name = tribe.stringValue("name") ?: throw GlamourException.MissingPayload,
+                )
             }
     }
 
@@ -122,7 +220,7 @@ class GlamourApiService(
         val page = request.page.coerceAtLeast(1)
         val limit = request.limit.coerceAtLeast(1)
         val query = mutableListOf(
-            q("page", page), q("limit", limit), q("tempsuid", temporarySessionId),
+            q("page", page), q("limit", limit), q("tempsuid", nextTempSuid()),
         )
         if (page > 1) browse?.pageTime?.takeIf(String::isNotBlank)?.let { query += q("pageTime", it) }
         browse?.tagIds?.takeIf { it.isNotEmpty() }?.let { query += q("tag_ids", it.sorted().joinToString(",")) }
@@ -152,15 +250,16 @@ class GlamourApiService(
             GlamourListSource.Community -> if (search != null) {
                 query += q("type", 7)
                 query += q("keywords", search.keywords)
-                if (search.searchByEquipment) query += q("searchByEquipment", 1)
-                if (search.searchByGlasses) query += q("searchByGlasses", 1)
-                if (search.searchByOrnament) query += q("searchByOrnament", 1)
+                if (search.searchByEquipment || search.equipmentId != null) query += q("searchByEquipment", 1)
+                if (search.searchByGlasses || search.glassesId != null) query += q("searchByGlasses", 1)
+                if (search.searchByOrnament || search.ornamentId != null) query += q("searchByOrnament", 1)
                 "api/common/search"
             } else {
                 if (browse?.following == true) "api/home/glamour/glamoursFollowList" else "api/home/glamour/glamoursList"
             }
         }
-        val response = perform { headers ->
+        val isFollowing = request.source == GlamourListSource.Community && search == null && browse?.following == true
+        val response = perform(strictSuccess = !isFollowing) { headers ->
             RisingStonesApiRequest(path, query = query, headers = headers)
         }
         val payload = response.objectValue("data") ?: throw GlamourException.MissingPayload
@@ -173,9 +272,6 @@ class GlamourApiService(
         val reported = payload.intValue("count")
         val hasNext = if (isGlobalSearch) {
             reported?.let { page * limit < it } ?: (items.size >= limit)
-        } else if (browse != null && request.source == GlamourListSource.Community) {
-            // The official feed continues until an empty page; count is not consistently a total.
-            items.isNotEmpty()
         } else {
             maxOf(reported ?: 0, items.size) >= limit
         }
@@ -184,14 +280,26 @@ class GlamourApiService(
 
     private fun GlamourSearchSelection.scopedQueryItems(
         includeEmptyTitle: Boolean = false,
-    ): List<RisingStonesApiQueryItem> = when {
-        searchByEquipment -> listOf(q("equip_id", keywords)) +
-            if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
-        searchByGlasses -> listOf(q("glasses_id", keywords)) +
-            if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
-        searchByOrnament -> listOf(q("ornament_id", keywords)) +
-            if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
-        else -> listOf(q("title", keywords))
+    ): List<RisingStonesApiQueryItem> {
+        val equipmentValue = resolvedEquipmentId?.toString()
+            ?: keywords.takeIf { searchByEquipment }
+        if (equipmentValue != null) {
+            return listOf(q("equip_id", equipmentValue)) +
+                if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
+        }
+        val glassesValue = resolvedGlassesId?.toString()
+            ?: keywords.takeIf { searchByGlasses }
+        if (glassesValue != null) {
+            return listOf(q("glasses_id", glassesValue)) +
+                if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
+        }
+        val ornamentValue = resolvedOrnamentId?.toString()
+            ?: keywords.takeIf { searchByOrnament }
+        if (ornamentValue != null) {
+            return listOf(q("ornament_id", ornamentValue)) +
+                if (includeEmptyTitle) listOf(q("title", "")) else emptyList()
+        }
+        return listOf(q("title", keywords))
     }
 
     override suspend fun fetchFavoriteFolders(authorId: String?): List<GlamourFavoriteFolder> {
@@ -201,9 +309,9 @@ class GlamourApiService(
         var total: Int? = null
         var received: Int
         do {
-            val query = mutableListOf(q("page", page), q("limit", limit), q("tempsuid", temporarySessionId))
+            val query = mutableListOf(q("page", page), q("limit", limit), q("tempsuid", nextTempSuid()))
             authorId?.takeIf(String::isNotBlank)?.let { query += q("uuid", it) }
-            val response = perform { headers ->
+            val response = perform(strictSuccess = true) { headers ->
                 RisingStonesApiRequest(
                     "api/home/glamour/myFavoritesList",
                     query = query,
@@ -232,41 +340,41 @@ class GlamourApiService(
 
     override suspend fun createFavoriteFolder(name: String, isPublic: Boolean) {
         val normalizedName = name.trim()
-        require(normalizedName.length in 1..GlamourFolderNameMaximumLength)
+        require(glamourGraphemeLength(normalizedName) in 1..GlamourFolderNameMaximumLength)
         form(
             "api/home/glamour/createFavorites",
             listOf("name" to normalizedName, "is_public" to if (isPublic) "1" else "0"),
+            strictSuccess = false,
         )
     }
 
     override suspend fun updateFavoriteFolder(id: Int, name: String, isPublic: Boolean) {
         require(id > 0)
         val normalizedName = name.trim()
-        require(normalizedName.length in 1..GlamourFolderNameMaximumLength)
+        require(glamourGraphemeLength(normalizedName) in 1..GlamourFolderNameMaximumLength)
         form(
             "api/home/glamour/updateFavorites",
             listOf("id" to "$id", "name" to normalizedName, "is_public" to if (isPublic) "1" else "0"),
+            strictSuccess = false,
         )
     }
 
     override suspend fun deleteFavoriteFolder(id: Int) {
         require(id > 0)
-        perform { headers ->
-            RisingStonesApiRequest(
-                "api/home/glamour/deleteFavorites",
-                method = RisingStonesHttpMethod.Delete,
-                query = listOf(q("tempsuid", temporarySessionId)),
+        perform(strictSuccess = false) { headers ->
+            RisingStonesApiRequest.jsonDelete(
+                path = "api/home/glamour/deleteFavorites",
+                body = buildJsonObject { put("id", id.toString()) },
+                query = listOf(q("tempsuid", nextTempSuid())),
                 headers = headers,
-                body = "id=$id".encodeToByteArray(),
-                contentType = "application/x-www-form-urlencoded; charset=utf-8",
             )
         }
     }
 
     override suspend fun fetchProfileStatistics(authorId: String?): GlamourProfileStatistics {
-        val query = mutableListOf(q("tempsuid", temporarySessionId))
+        val query = mutableListOf(q("tempsuid", nextTempSuid()))
         authorId?.takeIf(String::isNotBlank)?.let { query += q("uuid", it) }
-        val data = perform { headers ->
+        val data = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/glamour/myGlamoursNum",
                 query = query,
@@ -281,10 +389,10 @@ class GlamourApiService(
     }
 
     override suspend fun fetchAuthorProfile(authorId: String): GlamourAuthorProfile {
-        val data = perform { headers ->
+        val data = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/userInfo/getUserInfo",
-                query = listOf(q("uuid", authorId), q("tempsuid", temporarySessionId)),
+                query = listOf(q("uuid", authorId), q("tempsuid", nextTempSuid())),
                 headers = headers,
             )
         }.objectValue("data") ?: throw GlamourException.MissingPayload
@@ -304,30 +412,51 @@ class GlamourApiService(
             followingCount = followFans?.intValue("follow_num", "followNum") ?: 0,
             followerCount = followFans?.intValue("fans_num", "fansNum") ?: 0,
             relation = data.intValue("relation") ?: 0,
+            guildName = character?.stringValue("guild_name", "guildName")?.takeIf(String::isNotBlank),
+            playTime = character?.stringValue("play_time", "playTime")?.takeIf(String::isNotBlank),
+            badges = parseBadges(data),
         )
     }
 
+    private fun parseBadges(data: JsonObject): List<String> {
+        val array = when (val element = data.element("badge")) {
+            is JsonArray -> element
+            is JsonPrimitive -> element.takeIf { it.isString }?.contentOrNull?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?.let { raw -> runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull() }
+            else -> null
+        } ?: return emptyList()
+        return array.mapNotNull { item ->
+            (item as? JsonObject)?.stringValue("badge_name", "badgeName")?.takeIf(String::isNotBlank)
+        }
+    }
+
     override suspend fun followAuthor(authorId: String) {
-        form("api/home/userRelation/follow", listOf("follow_uuid" to authorId), singleAttemptRelation = true)
+        form(
+            "api/home/userRelation/follow",
+            listOf("follow_uuid" to authorId),
+            singleAttemptRelation = true,
+            strictSuccess = true,
+        )
     }
 
     override suspend fun cancelFollowAuthor(authorId: String) {
-        perform(singleAttemptRelation = true) { headers ->
+        perform(singleAttemptRelation = true, strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/userRelation/cancelFollow",
                 method = RisingStonesHttpMethod.Put,
-                query = listOf(q("tempsuid", temporarySessionId)),
+                query = listOf(q("tempsuid", nextTempSuid())),
                 headers = headers,
-                body = "{\"follow_uuid\":\"${authorId.replace("\\", "\\\\").replace("\"", "\\\"")}\"}".encodeToByteArray(),
-                contentType = "application/json; charset=utf-8",
+                body = buildJsonObject { put("follow_uuid", authorId) }.toString().encodeToByteArray(),
+                contentType = RisingStonesFormEncoding.JsonContentType,
             )
         }
     }
 
-    override suspend fun fetchRaces(): List<GlamourRace> = perform { headers ->
+    override suspend fun fetchRaces(): List<GlamourRace> = perform(strictSuccess = true) { headers ->
         RisingStonesApiRequest(
             "api/home/gameData/getAllRace",
-            query = listOf(q("tempsuid", temporarySessionId)),
+            query = listOf(q("tempsuid", nextTempSuid())),
             headers = headers,
         )
     }.arrayValue("data").mapNotNull { value ->
@@ -336,10 +465,10 @@ class GlamourApiService(
     }
 
     override suspend fun searchEquipment(name: String, page: Int): List<GlamourEquipmentSearchResult> {
-        val data = perform { headers ->
+        val data = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/gameData/searchEquip",
-                query = listOf(q("page", page.coerceAtLeast(1)), q("limit", 20), q("name", name), q("tempsuid", temporarySessionId)),
+                query = listOf(q("page", page.coerceAtLeast(1)), q("limit", 20), q("name", name), q("tempsuid", nextTempSuid())),
                 headers = headers,
             )
         }.objectValue("data") ?: throw GlamourException.MissingPayload
@@ -362,10 +491,10 @@ class GlamourApiService(
     }
 
     override suspend fun searchGlasses(name: String): List<GlamourGlassesSearchGroup> {
-        val response = perform { headers ->
+        val response = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/gameData/getGlassesList",
-                query = listOf(q("name", name), q("tempsuid", temporarySessionId)),
+                query = listOf(q("name", name), q("tempsuid", nextTempSuid())),
                 headers = headers,
             )
         }
@@ -382,10 +511,10 @@ class GlamourApiService(
     }
 
     override suspend fun searchOrnaments(name: String): List<GlamourAccessorySearchResult> {
-        val data = perform { headers ->
+        val data = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/gameData/getOrnamentList",
-                query = listOf(q("name", name), q("tempsuid", temporarySessionId)),
+                query = listOf(q("name", name), q("tempsuid", nextTempSuid())),
                 headers = headers,
             )
         }.objectValue("data") ?: throw GlamourException.MissingPayload
@@ -393,23 +522,88 @@ class GlamourApiService(
         return rows.map { searchAccessory(it) ?: throw GlamourException.MissingPayload }
     }
 
+    override suspend fun fetchGlassesById(id: Int): GlamourAccessorySearchResult? {
+        val response = perform(strictSuccess = false) { headers ->
+            RisingStonesApiRequest(
+                "api/home/gameData/getGlassesById",
+                query = listOf(q("id", id), q("tempsuid", nextTempSuid())),
+                headers = headers,
+            )
+        }
+        val candidates = when (val data = response["data"]) {
+            is JsonArray -> data.flatMap { element ->
+                val obj = element as? JsonObject ?: return@flatMap emptyList()
+                val nested = obj["list"] as? JsonArray
+                if (nested != null) {
+                    nested.mapNotNull(::searchAccessory)
+                } else {
+                    listOfNotNull(searchAccessory(obj))
+                }
+            }
+            is JsonObject -> listOfNotNull(searchAccessory(data))
+            else -> emptyList()
+        }
+        return candidates.firstOrNull { it.id == id } ?: candidates.firstOrNull()
+    }
+
+    override suspend fun fetchOrnamentById(id: Int): GlamourAccessorySearchResult? {
+        val response = perform(strictSuccess = false) { headers ->
+            RisingStonesApiRequest(
+                "api/home/gameData/getOrnamentById",
+                query = listOf(q("id", id), q("tempsuid", nextTempSuid())),
+                headers = headers,
+            )
+        }
+        val candidates = when (val data = response["data"]) {
+            is JsonArray -> data.mapNotNull(::searchAccessory)
+            is JsonObject -> {
+                val rows = data["rows"] as? JsonArray
+                if (rows != null) {
+                    rows.mapNotNull(::searchAccessory)
+                } else {
+                    listOfNotNull(searchAccessory(data))
+                }
+            }
+            else -> emptyList()
+        }
+        return candidates.firstOrNull { it.id == id } ?: candidates.firstOrNull()
+    }
+
+    override suspend fun fetchRecommendedGlamours(
+        query: GlamourRecommendationQuery,
+    ): List<GlamourListingSummary> {
+        val response = perform(strictSuccess = true) { headers ->
+            RisingStonesApiRequest(
+                "api/home/glamour/randomGlamours",
+                query = listOf(q("race_id", query.raceId), q("gender_id", query.genderId)),
+                headers = headers,
+            )
+        }
+        val rows = response.objectValue("data")?.get("rows") as? JsonArray ?: return emptyList()
+        return rows.mapNotNull(::listing)
+    }
+
     override suspend fun fetchDetail(id: Int): GlamourDetail {
-        val data = perform { headers ->
+        val data = perform(strictSuccess = true) { headers ->
             RisingStonesApiRequest(
                 "api/home/glamour/glamourDetail",
-                query = listOf(q("id", id), q("tempsuid", temporarySessionId)),
+                query = listOf(q("id", id), q("tempsuid", nextTempSuid())),
                 headers = headers,
             )
         }.objectValue("data") ?: throw GlamourException.MissingPayload
         val detailId = data.intValue("id") ?: throw GlamourException.MissingPayload
         val user = data.objectValue("user_info", "userInfo")
         val ornament = data.objectValue("ort_info", "ortInfo")
+        val rawRaces = data.arrayValue("race_ids", "raceIds")
+        val raceIds = rawRaces.mapNotNull { value ->
+            (value as? JsonObject)?.intValue("id") ?: value.asFlexibleInt()
+        }
         return GlamourDetail(
-            detailId,
-            data.stringValue("title").orEmpty(),
-            data.stringValue("desc").orEmpty(),
-            imageUrls(data),
-            GlamourAuthor(
+            id = detailId,
+            title = data.stringValue("title").orEmpty(),
+            description = data.stringValue("desc").orEmpty(),
+            imageUrls = imageUrls(data),
+            author = GlamourAuthor(
                 data.stringValue("uuid") ?: user?.stringValue("uuid"),
                 data.stringValue("character_name", "characterName")
                     ?: user?.stringValue("character_name", "characterName") ?: "—",
@@ -419,24 +613,26 @@ class GlamourApiService(
                     ?: user?.stringValue("group_name", "groupName").orEmpty(),
                 user?.stringValue("avatar"),
             ),
-            data.intValue("likes") ?: 0,
-            data.intValue("favorites") ?: 0,
-            (data.intValue("is_like", "isLike") ?: 0) != 0,
-            (data.intValue("is_favorite", "isFavorite") ?: 0) != 0,
-            parseDate(data.stringValue("created_at", "createdAt")),
-            data.arrayValue("race_ids", "raceIds").mapNotNull { (it as? JsonObject)?.stringValue("name") },
-            data.arrayValue("equipments").mapNotNull(::equipment),
-            ornament?.accessory("glasses") ,
-            ornament?.accessory("ornament"),
-            (data.intValue("fashion_coupon", "fashionCoupon") ?: 0) == 1,
-            data.stringValue("inviate_code", "inviateCode")
+            likes = data.intValue("likes") ?: 0,
+            favorites = data.intValue("favorites") ?: 0,
+            isLiked = (data.intValue("is_like", "isLike") ?: 0) != 0,
+            isFavorite = (data.intValue("is_favorite", "isFavorite") ?: 0) != 0,
+            createdAt = parseDate(data.stringValue("created_at", "createdAt")),
+            raceNames = rawRaces.mapNotNull { (it as? JsonObject)?.stringValue("name") },
+            equipments = data.arrayValue("equipments").mapNotNull(::equipment),
+            faceAccessory = ornament?.accessory("glasses"),
+            fashionAccessory = ornament?.accessory("ornament"),
+            isCouponEligible = (data.intValue("fashion_coupon", "fashionCoupon") ?: 0) == 1,
+            couponInviteCode = data.stringValue("inviate_code", "inviateCode")
                 ?.trim()
                 ?.takeIf(String::isNotEmpty),
-            (data.intValue("is_receive", "isReceive") ?: user?.intValue("is_receive", "isReceive") ?: 0) == 1,
-            (data.intValue("relation") ?: 0) in 2..3,
-            detailTags(data),
+            isCouponClaimed = (data.intValue("is_receive", "isReceive") == 1) ||
+                (user?.intValue("is_receive", "isReceive") == 1),
+            isFollowingAuthor = (data.intValue("relation") ?: 0) in 2..3,
+            tags = detailTags(data),
             jobs = detailJobs(data),
             genderIds = data.arrayValue("gender_ids", "genderIds").mapNotNull(::detailMetadataInt),
+            raceIds = raceIds,
         )
     }
 
@@ -457,7 +653,7 @@ class GlamourApiService(
         return primitive.intOrNull ?: primitive.doubleOrNull?.toInt()
     }
 
-    private fun detailTags(data: JsonObject): List<top.cxmeow.risingstones.feature.glamour.domain.GlamourDetailTag> =
+    private fun detailTags(data: JsonObject): List<GlamourDetailTag> =
         data.arrayValue("tags").mapNotNull { value ->
             val tag = value as? JsonObject ?: return@mapNotNull null
             val id = tag.intValue("tag_id", "tagId") ?: return@mapNotNull null
@@ -467,7 +663,7 @@ class GlamourApiService(
             } else {
                 tag.stringValue("tag_name", "tagName")
             })?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
-            top.cxmeow.risingstones.feature.glamour.domain.GlamourDetailTag(
+            GlamourDetailTag(
                 id = id,
                 name = name,
                 isCustom = custom,
@@ -485,6 +681,7 @@ class GlamourApiService(
         form(
             "api/home/glamourFashion/claimCoupon",
             listOf("inviate_code" to inviteCode, "glamour_id" to "$glamourId"),
+            strictSuccess = true,
         )
     }
 
@@ -497,39 +694,133 @@ class GlamourApiService(
 
     override suspend fun favoriteInFolder(id: Int, folderId: Int) {
         require(id > 0 && folderId > 0)
-        form("api/home/glamour/favorite", listOf("id" to "$id", "favorite_id" to "$folderId"))
+        form("api/home/glamour/favorite", listOf("id" to "$id", "favorite_id" to "$folderId"), strictSuccess = true)
     }
 
     override suspend fun cancelFavorite(id: Int) {
-        form("api/home/glamour/cancelFavorite", listOf("id" to "$id"))
+        form("api/home/glamour/cancelFavorite", listOf("id" to "$id"), strictSuccess = true)
     }
 
     override suspend fun toggleLike(id: Int): Boolean =
-        form("api/home/glamour/like", listOf("id" to "$id")).intValue("data") == 1
+        form("api/home/glamour/like", listOf("id" to "$id"), strictSuccess = true).intValue("data") == 1
 
-    private suspend fun form(path: String, fields: List<Pair<String, String>>, singleAttemptRelation: Boolean = false): JsonObject =
-        perform(singleAttemptRelation = singleAttemptRelation) { headers ->
-            val all = fields + ("tempsuid" to temporarySessionId)
-            RisingStonesApiRequest(
-                path,
-                method = RisingStonesHttpMethod.Post,
-                query = listOf(q("tempsuid", temporarySessionId)),
+    // MARK: - GlamourSubmissionService
+
+    override suspend fun fetchGlamourSubmissionEligibility(): GlamourSubmissionEligibility =
+        submissionDelegate.fetchEligibility()
+
+    override suspend fun fetchCurrentRisingStonesUuid(): String =
+        submissionDelegate.fetchCurrentUuid()
+
+    override suspend fun fetchGlamourTribes(): List<GlamourTribe> =
+        submissionDelegate.fetchTribes()
+
+    override suspend fun fetchGlamourDyes(): List<GlamourDyeGroup> =
+        submissionDelegate.fetchDyes()
+
+    override suspend fun searchGlamourSubmissionEquipment(
+        query: GlamourSubmissionEquipmentQuery,
+    ): GlamourSubmissionEquipmentPage = submissionDelegate.searchEquipment(query)
+
+    override suspend fun fetchGlamourEquipment(id: Int): GlamourSubmissionEquipment =
+        submissionDelegate.fetchEquipment(id)
+
+    override suspend fun fetchGlamourSubmission(id: Int): GlamourSubmissionSource =
+        submissionDelegate.fetchSubmission(id)
+
+    override suspend fun uploadGlamourImage(image: GlamourImageUpload): String =
+        submissionDelegate.uploadImage(image)
+
+    override suspend fun createGlamour(request: GlamourSubmissionRequest): Int =
+        submissionDelegate.createGlamour(request)
+
+    override suspend fun updateGlamour(
+        id: Int,
+        updatedAt: String?,
+        request: GlamourSubmissionRequest,
+    ) = submissionDelegate.updateGlamour(id, updatedAt, request)
+
+    override suspend fun deleteGlamour(id: Int): String? =
+        submissionDelegate.deleteGlamour(id)
+
+    override suspend fun toggleGlamourPin(id: Int) =
+        submissionDelegate.togglePin(id)
+
+    // MARK: - GlamourFashionSeasonService
+
+    override suspend fun fetchFashionPeriod(): GlamourFashionPeriod? =
+        fashionDelegate.fetchPeriod()
+
+    override suspend fun fetchFashionGlamours(query: GlamourFashionListQuery): GlamourFashionListPage =
+        fashionDelegate.fetchFashionGlamours(query)
+
+    override suspend fun fetchFashionStylistStatus(): GlamourFashionStylistStatus =
+        fashionDelegate.fetchStylistStatus()
+
+    override suspend fun isMallFashionItem(id: Int): Boolean =
+        fashionDelegate.isMallFashionItem(id)
+
+    override suspend fun fetchFashionPointsRecords(page: Int, limit: Int): GlamourFashionPointsRecordPage =
+        fashionDelegate.fetchPointsRecords(page, limit)
+
+    override suspend fun fetchFashionSignUpCondition(): GlamourFashionSignUpCondition =
+        fashionDelegate.fetchSignUpCondition()
+
+    override suspend fun signUpFashionStylist(autoAttachCoupon: Boolean) =
+        fashionDelegate.signUpStylist(autoAttachCoupon)
+
+    override suspend fun batchAttachFashionCoupon(): Int =
+        fashionDelegate.batchAttachCoupon()
+
+    override suspend fun fetchFashionPointsGoods(page: Int, limit: Int): GlamourFashionGoodsPage =
+        fashionDelegate.fetchPointsGoods(page, limit)
+
+    override suspend fun fetchLastFashionShippingAddress(): GlamourFashionShippingAddress? =
+        fashionDelegate.fetchLastShippingAddress()
+
+    override suspend fun exchangeFashionGoods(
+        goodsId: Int,
+        shippingAddress: GlamourFashionShippingAddress?,
+    ): String? = fashionDelegate.exchangeGoods(goodsId, shippingAddress)
+
+    override suspend fun fetchFashionExchangedGoods(page: Int, limit: Int): GlamourFashionExchangedPage =
+        fashionDelegate.fetchExchangedGoods(page, limit)
+
+    // MARK: - Transport & Authorization
+
+    private suspend fun form(
+        path: String,
+        fields: List<Pair<String, String>>,
+        singleAttemptRelation: Boolean = false,
+        strictSuccess: Boolean = true,
+    ): JsonObject =
+        perform(singleAttemptRelation = singleAttemptRelation, strictSuccess = strictSuccess) { headers ->
+            val tempSuid = nextTempSuid()
+            RisingStonesApiRequest.formPost(
+                path = path,
+                query = listOf(q("tempsuid", tempSuid)),
+                fields = fields + ("tempsuid" to tempSuid),
                 headers = headers,
-                body = all.joinToString("&") { (key, value) ->
-                    "${key.formEncoded()}=${value.formEncoded()}"
-                }.encodeToByteArray(),
-                contentType = "application/x-www-form-urlencoded; charset=utf-8",
             )
         }
 
     private suspend fun perform(
         singleAttemptRelation: Boolean = false,
+        strictSuccess: Boolean = false,
+        requireAuth: Boolean = true,
         request: (Map<String, String>) -> RisingStonesApiRequest,
     ): JsonObject {
-        suspend fun execute(authorizer: RisingStonesRequestAuthorizer): Pair<JsonObject, RisingStonesHttpMethod> {
-            if (!hasCommunityIdentity) throw GlamourException.AuthenticationRequired
+        suspend fun execute(authorizer: RisingStonesRequestAuthorizer?): Pair<JsonObject, RisingStonesHttpMethod> {
+            if (requireAuth && !hasCommunityIdentity) throw GlamourException.AuthenticationRequired
             val path = request(emptyMap()).path
-            val headers = authorizer.headers(path)
+            val headers = authorizer?.headers(
+                path = path,
+                requirement = if (requireAuth) {
+                    RisingStonesAuthenticationRequirement.Required
+                } else {
+                    RisingStonesAuthenticationRequirement.Optional
+                },
+            ).orEmpty()
             val authorizedRequest = request(headers)
             val response = client.execute(authorizedRequest)
             if (response.statusCode !in 200..299) {
@@ -540,22 +831,37 @@ class GlamourApiService(
             return root to authorizedRequest.method
         }
         try {
-            if (!hasCommunityIdentity) throw GlamourException.AuthenticationRequired
-            var authorizer = sessionProvider?.currentAuthorizer()
-                ?: throw GlamourException.AuthenticationRequired
+            if (requireAuth && !hasCommunityIdentity) throw GlamourException.AuthenticationRequired
+            var authorizer: RisingStonesRequestAuthorizer? = if (requireAuth) {
+                sessionProvider?.currentAuthorizer() ?: throw GlamourException.AuthenticationRequired
+            } else if (hasCommunityIdentity) {
+                sessionProvider?.currentAuthorizer()
+            } else {
+                null
+            }
             repeat(2) { attempt ->
                 var conflict = false
                 val execution = try { execute(authorizer) }
                 catch (error: CancellationException) { throw error }
                 catch (error: Exception) {
-                    conflict = error.isHttpIdentityConflict()
-                    if (error is GlamourException.AuthenticationRequired || error.isHttpAuthenticationFailure() || conflict) null
+                    conflict = RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)
+                    if (error is GlamourException.AuthenticationRequired ||
+                        (authorizer != null && (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json) || conflict))
+                    ) null
                     else throw error
                 }
                 val response = execution?.first
-                if (response != null && response.intValue("code") != 10105 && !response.isAuthenticationFailure()) {
+                if (response != null &&
+                    !RisingStonesIdentityConflictDetector.isIdentityConflict(response) &&
+                    !RisingStonesAuthFailureDetector.isAuthenticationFailure(response)
+                ) {
                     val code = response.intValue("code") ?: throw GlamourException.MissingPayload
-                    if (!(if (singleAttemptRelation) code == 10000 else RisingStonesResponsePolicy.accepts(code))) {
+                    val accepted = if (strictSuccess) {
+                        RisingStonesResponsePolicy.isStrictSuccess(code)
+                    } else {
+                        RisingStonesResponsePolicy.acceptsWithFallback(code)
+                    }
+                    if (!accepted) {
                         val mutation = requireNotNull(execution).second in setOf(
                             RisingStonesHttpMethod.Post, RisingStonesHttpMethod.Put, RisingStonesHttpMethod.Delete,
                         )
@@ -564,57 +870,184 @@ class GlamourApiService(
                     return response
                 }
                 // A relation mutation may already have reached the server. Never refresh and replay it.
-                if (singleAttemptRelation || attempt == 1) throw GlamourException.AuthenticationRequired
-                conflict = conflict || response?.intValue("code") == 10105
+                if (authorizer == null || singleAttemptRelation || attempt == 1) {
+                    throw GlamourException.AuthenticationRequired
+                }
+                conflict = conflict || (response != null && RisingStonesIdentityConflictDetector.isIdentityConflict(response))
                 authorizer = (if (conflict && sessionProvider is RisingStonesIdentityConflictResolver) {
                     sessionProvider.awaitIdentityConflictResolution()
-                } else sessionProvider.refreshAuthorizer()) ?: throw GlamourException.AuthenticationRequired
-                if (!hasCommunityIdentity) throw GlamourException.AuthenticationRequired
+                } else sessionProvider?.refreshAuthorizer()) ?: throw GlamourException.AuthenticationRequired
+                if (requireAuth && !hasCommunityIdentity) throw GlamourException.AuthenticationRequired
             }
             throw GlamourException.AuthenticationRequired
-        } catch (error: CancellationException) { throw error
-        } catch (error: GlamourException) { throw error
-        } catch (_: Exception) { throw GlamourTransportException() }
+        } catch (error: CancellationException) { throw error }
+        catch (error: GlamourException) { throw error }
+        catch (_: Exception) { throw GlamourTransportException() }
+    }
+
+    private suspend fun performWrite(
+        strictSuccess: Boolean,
+        unconfirmedOnDecodeFailure: Boolean,
+        request: (Map<String, String>) -> RisingStonesApiRequest,
+    ): JsonObject {
+        val provider = sessionProvider ?: throw GlamourException.AuthenticationRequired
+        val path = request(emptyMap()).path
+        val hasDirectCapability = RisingStonesCapability.GlamourWrite in provider.capabilities
+        var explicitAttempt: RisingStonesCapabilityAttempt? = null
+        val authorizer = try {
+            if (hasDirectCapability) {
+                provider.currentAuthorizer() ?: throw GlamourException.AuthenticationRequired
+            } else {
+                val explicit = provider as? RisingStonesExplicitCapabilityProvider
+                    ?: throw GlamourException.AuthenticationRequired
+                if (!explicit.canAttemptCapability(RisingStonesCapability.GlamourWrite)) {
+                    throw GlamourException.AuthenticationRequired
+                }
+                val context = RisingStonesRequestContext(
+                    path = path,
+                    requirement = RisingStonesAuthenticationRequirement.Required,
+                    capability = RisingStonesCapability.GlamourWrite,
+                )
+                explicitAttempt = explicit.beginCapabilityAttempt(context)
+                    ?: throw GlamourException.AuthenticationRequired
+                explicitAttempt.authorizer
+            }
+        } catch (cancelled: CancellationException) {
+            explicitAttempt?.close()
+            throw cancelled
+        } catch (error: GlamourException) {
+            explicitAttempt?.close()
+            throw error
+        } catch (_: Exception) {
+            explicitAttempt?.close()
+            throw GlamourTransportException()
+        }
+
+        try {
+            val headers = try {
+                authorizer.headers(
+                    path = path,
+                    requirement = RisingStonesAuthenticationRequirement.Required,
+                    capability = RisingStonesCapability.GlamourWrite,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw GlamourTransportException()
+            }
+            val authorizedRequest = request(headers)
+            val response = try {
+                client.execute(authorizedRequest)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw GlamourTransportException()
+            }
+
+            if (response.statusCode !in 200..299 &&
+                RisingStonesIdentityConflictDetector.isIdentityConflictBody(response.body, json)
+            ) {
+                throw GlamourException.IdentityConflict
+            }
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+                revalidateWithoutReplay(provider)
+                throw GlamourException.AuthenticationRequired
+            }
+            if (response.statusCode !in 200..299) {
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailureBody(response.body, json)) {
+                    revalidateWithoutReplay(provider)
+                    throw GlamourException.AuthenticationRequired
+                }
+                throw GlamourTransportException()
+            }
+
+            val root = try {
+                json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: if (unconfirmedOnDecodeFailure) {
+                throw GlamourSubmissionUnconfirmedException()
+            } else {
+                throw GlamourException.MissingPayload
+            }
+
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(root)) {
+                throw GlamourException.IdentityConflict
+            }
+            val code = root.intValue("code") ?: if (unconfirmedOnDecodeFailure) {
+                throw GlamourSubmissionUnconfirmedException()
+            } else {
+                throw GlamourException.MissingPayload
+            }
+            val accepted = if (strictSuccess) {
+                RisingStonesResponsePolicy.isStrictSuccess(code)
+            } else {
+                RisingStonesResponsePolicy.acceptsWithFallback(code)
+            }
+            if (!accepted) {
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(root)) {
+                    revalidateWithoutReplay(provider)
+                    throw GlamourException.AuthenticationRequired
+                }
+                throw GlamourException.Business(code, root.stringValue("msg", "message"))
+            }
+            if (explicitAttempt != null && !explicitAttempt.complete()) {
+                throw GlamourException.AuthenticationRequired
+            }
+            return root
+        } finally {
+            explicitAttempt?.close()
+        }
+    }
+
+    private suspend fun revalidateWithoutReplay(provider: RisingStonesSessionProvider) {
+        try {
+            provider.refreshAuthorizer()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Preserve the original failure without replaying the write.
+        }
     }
 
     private fun listing(value: JsonElement): GlamourListingSummary? {
         val item = value as? JsonObject ?: return null
         val id = item.intValue("id", "glamour_id", "glamourId") ?: return null
         return GlamourListingSummary(
-            id,
-            item.stringValue("title").orEmpty(),
-            item.stringValue("desc").orEmpty(),
-            imageUrls(item),
-            GlamourAuthor(
+            id = id,
+            title = item.stringValue("title").orEmpty(),
+            description = item.stringValue("desc").orEmpty(),
+            imageUrls = imageUrls(item),
+            author = GlamourAuthor(
                 item.stringValue("uuid"),
                 item.stringValue("character_name", "characterName") ?: "—",
                 item.stringValue("area_name", "areaName").orEmpty(),
                 item.stringValue("group_name", "groupName").orEmpty(),
                 item.stringValue("avatar"),
             ),
-            item.intValue("likes") ?: 0,
-            item.intValue("favorites") ?: 0,
-            (item.intValue("is_like", "isLike") ?: 0) != 0,
-            (item.intValue("is_favorite", "isFavorite") ?: 0) != 0,
-            parseDate(item.stringValue("glamour_created_at", "glamourCreatedAt", "created_at", "createdAt")),
-            item.intArray("job_ids", "jobIds"),
-            item.intArray("race_ids", "raceIds"),
-            item.intArray("gender_ids", "genderIds"),
-            (item.intValue("fashion_coupon", "fashionCoupon") ?: 0) == 1,
+            likes = item.intValue("likes") ?: 0,
+            favorites = item.intValue("favorites") ?: 0,
+            isLiked = (item.intValue("is_like", "isLike") ?: 0) != 0,
+            isFavorite = (item.intValue("is_favorite", "isFavorite") ?: 0) != 0,
+            createdAt = parseDate(item.stringValue("glamour_created_at", "glamourCreatedAt", "created_at", "createdAt")),
+            jobIds = item.flexibleIntList(json, "job_ids", "jobIds"),
+            raceIds = item.flexibleIntList(json, "race_ids", "raceIds"),
+            genderIds = item.flexibleIntList(json, "gender_ids", "genderIds"),
+            isCouponEligible = (item.intValue("fashion_coupon", "fashionCoupon") ?: 0) == 1,
+            isPinned = item.intValue("is_user_top", "isUserTop") == 1,
         )
     }
 
     private fun equipment(value: JsonElement): GlamourEquipment? {
         val item = value as? JsonObject ?: return null
         val equipmentId = item.intValue("equipment_id", "equipmentId")
-        if (equipmentId == -1) return null
         return GlamourEquipment(
-            item.stringValue("slot") ?: return null,
-            equipmentId,
-            item.stringValue("name"),
-            item.stringValue("icon_id", "iconId"),
-            item.intArray("dye_ids", "dyeIds"),
-            item.arrayValue("dyes").mapNotNull { dyeValue ->
+            slot = item.stringValue("slot") ?: return null,
+            equipmentId = equipmentId,
+            name = item.stringValue("name"),
+            iconId = item.stringValue("icon_id", "iconId"),
+            dyeIds = item.intArray("dye_ids", "dyeIds"),
+            dyes = item.arrayValue("dyes").mapNotNull { dyeValue ->
                 val dye = dyeValue as? JsonObject ?: return@mapNotNull null
                 GlamourDye(
                     dye.intValue("id") ?: return@mapNotNull null,
@@ -622,6 +1055,8 @@ class GlamourApiService(
                     dye.stringValue("color"),
                 )
             },
+            isMallFashion = item.intValue("is_fashion", "isFashion") == 1,
+            mallUrl = httpsOnlyUrl(item.stringValue("sqmall_url", "sqmallUrl")),
         )
     }
 
@@ -637,7 +1072,7 @@ class GlamourApiService(
 
     private fun JsonObject.accessory(prefix: String): GlamourAccessory? {
         val id = intValue("${prefix}_id", "${prefix}Id") ?: return null
-        if (id == -1) return null
+        if (id <= 0) return null
         val name = stringValue("${prefix}_name", "${prefix}Name")?.takeIf(String::isNotBlank)
             ?: return null
         return GlamourAccessory(id, name, stringValue("${prefix}_icon", "${prefix}Icon"))
@@ -648,80 +1083,21 @@ class GlamourApiService(
             item.stringValue("images").orEmpty().split(',')
         return candidates.mapNotNull { it?.trim()?.takeIf { value -> value.startsWith("http") } }.distinct()
     }
-
-    private fun parseDate(value: String?): Instant? {
-        val text = value?.trim()?.takeIf(String::isNotEmpty) ?: return null
-        runCatching { return Instant.parse(text) }
-        runCatching { return OffsetDateTime.parse(text).toInstant() }
-        for (formatter in DATE_FORMATTERS) {
-            runCatching { return LocalDateTime.parse(text, formatter).atZone(ZoneId.of("Asia/Shanghai")).toInstant() }
-        }
-        return null
-    }
-
-    private companion object {
-        val DATE_FORMATTERS = listOf(
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
-        )
-    }
 }
 
-private suspend fun RisingStonesRequestAuthorizer.headers(path: String): Map<String, String> {
+private suspend fun RisingStonesRequestAuthorizer.headers(
+    path: String,
+    requirement: RisingStonesAuthenticationRequirement = RisingStonesAuthenticationRequirement.Required,
+    capability: RisingStonesCapability = RisingStonesCapability.GlamourAuthenticated,
+): Map<String, String> {
     val headers = linkedMapOf<String, String>()
     authorize(
         RisingStonesRequestContext(
             path = path,
-            requirement = RisingStonesAuthenticationRequirement.Required,
-            capability = RisingStonesCapability.GlamourAuthenticated,
+            requirement = requirement,
+            capability = capability,
         ),
         RisingStonesHeaderSink { name, value -> headers[name] = value },
     )
     return headers
 }
-
-private fun q(name: String, value: Any?) =
-    RisingStonesApiQueryItem(name, value?.toString().orEmpty())
-
-private fun JsonObject.element(vararg names: String): JsonElement? =
-    names.firstNotNullOfOrNull { this[it]?.takeUnless { value -> value is JsonNull } }
-
-private fun JsonObject.stringValue(vararg names: String): String? =
-    (element(*names) as? JsonPrimitive)?.contentOrNull
-
-private fun JsonObject.intValue(vararg names: String): Int? {
-    val primitive = element(*names) as? JsonPrimitive ?: return null
-    return primitive.intOrNull ?: primitive.contentOrNull?.toIntOrNull()
-        ?: primitive.doubleOrNull?.toInt()
-}
-
-private fun JsonObject.objectValue(vararg names: String): JsonObject? = element(*names) as? JsonObject
-private fun JsonObject.arrayValue(vararg names: String): List<JsonElement> =
-    (element(*names) as? JsonArray).orEmpty()
-private fun JsonObject.intArray(vararg names: String): List<Int> = arrayValue(*names).mapNotNull {
-    val primitive = it as? JsonPrimitive
-    primitive?.intOrNull ?: primitive?.contentOrNull?.toIntOrNull()
-}
-
-private fun JsonObject.isAuthenticationFailure(): Boolean {
-    val code = intValue("code")
-    if (RisingStonesResponsePolicy.accepts(code)) return false
-    if (code == 10105) return false
-    if (code in setOf(401, 403, 10001, 10403, 10003, 10004, 10005)) return true
-    val message = stringValue("msg", "message").orEmpty().lowercase()
-    return listOf("未登录", "登录失效", "登录过期", "token失效", "unauthorized", "session expired")
-        .any(message::contains)
-}
-
-private fun Throwable.isHttpAuthenticationFailure(): Boolean = causeChain().any {
-    it is RisingStonesHttpException.ServerResponse && it.statusCode in setOf(401, 403)
-}
-
-private fun Throwable.isHttpIdentityConflict(): Boolean = causeChain().any { cause ->
-    cause is RisingStonesHttpException.ServerResponse && runCatching {
-        Json.parseToJsonElement(cause.responseBody.decodeToString()).jsonObject.intValue("code") == 10105
-    }.getOrDefault(false)
-}
-
-private fun Throwable.causeChain(): Sequence<Throwable> = generateSequence(this) { it.cause }
-private fun String.formEncoded(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.name())

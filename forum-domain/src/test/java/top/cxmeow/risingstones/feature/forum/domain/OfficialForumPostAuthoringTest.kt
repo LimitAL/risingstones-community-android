@@ -5,9 +5,13 @@ import org.junit.Test
 
 class OfficialForumPostAuthoringTest {
     private val part = OfficialForumPartFilter(8, "Mock", 0)
-    @Test fun titleUsesTrimmedUtf16WithoutChangingInput() {
+    @Test fun titleUsesTrimmedUtf16Length() {
         assertEquals(32, OfficialForumPostRules.titleLength("  " + "😀".repeat(16) + "  "))
+        assertEquals(32, OfficialForumPostRules.trimmedTitleLength("  " + "😀".repeat(16) + "  "))
+        assertEquals(36, OfficialForumPostRules.rawTitleLength("  " + "😀".repeat(16) + "  "))
         assertEquals(33, OfficialForumPostRules.titleLength("😀".repeat(16) + "x"))
+        assertTrue(OfficialForumPostRules.canSubmit(8, listOf(part), "  " + "😀".repeat(16) + "  ", OfficialForumPostDocument.fromPlainText("Body")))
+        assertFalse(OfficialForumPostRules.canSubmit(8, listOf(part), "😀".repeat(16) + "x", OfficialForumPostDocument.fromPlainText("Body")))
         assertFalse(OfficialForumPostRules.canSubmit(8, listOf(part), "😀".repeat(17), OfficialForumPostDocument.fromPlainText("Body")))
     }
     @Test fun plainTextDocumentPreservesBlankLinesAndNormalizesNewlines() {

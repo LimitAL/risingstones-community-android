@@ -11,5 +11,12 @@ interface DutyRecruitmentManager {
 data class MyDutyRecruitmentPage(val items: List<DutyRecruitmentSummary>, val currentPage: Int, val reachedEnd: Boolean, val totalCount: Int? = null)
 data class DutyRecruitmentRelistOptions(val dueDays: Int = 3, val sharesToDynamics: Boolean = false,
     val visibility: DutyPublishVisibility = DutyPublishVisibility.Everyone) {
+    constructor(
+        dueDays: DutyRecruitmentDueDays,
+        sharesToDynamics: Boolean = false,
+        visibility: DutyPublishVisibility = DutyPublishVisibility.Everyone,
+    ) : this(dueDays.wireValue, sharesToDynamics, visibility)
+
     val valid: Boolean get() = dueDays in listOf(3, 7, 15)
+    val dueDaysEnum: DutyRecruitmentDueDays? get() = DutyRecruitmentDueDays.fromWireValue(dueDays)
 }

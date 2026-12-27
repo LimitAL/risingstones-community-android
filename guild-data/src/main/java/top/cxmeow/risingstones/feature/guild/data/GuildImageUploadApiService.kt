@@ -27,12 +27,14 @@ import top.cxmeow.risingstones.feature.guild.domain.GuildImageUploadService
 import top.cxmeow.risingstones.feature.guild.domain.GuildUploadedImage
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
 import top.cxmeow.risingstones.network.RisingStonesCosSigning
-import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.withTempSuid
 
 /** Uploads one explicitly selected image; the caller owns the surrounding operation scope. */
 class GuildImageUploadApiService(
@@ -71,19 +73,27 @@ class GuildImageUploadApiService(
             catch (_: Exception) { throw GuildException.AuthenticationRequired }
             official.checkCurrent()
             val response = try {
-                client.execute(RisingStonesApiRequest(TokenPath,
-                    query = listOf(RisingStonesApiQueryItem("channel", purpose.officialChannel)), headers = headers))
+                client.execute(
+                    RisingStonesApiRequest(
+                        TokenPath,
+                        query = listOf(RisingStonesApiQueryItem("channel", purpose.officialChannel)).withTempSuid(),
+                        headers = headers,
+                    ),
+                )
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 official.checkCurrent()
-                if (error.httpAuthenticationFailure()) {
+                if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                    throw GuildException.IdentityConflict
+                }
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
                     revalidateSession()
                     throw GuildException.AuthenticationRequired
                 }
                 throw GuildException.ImageUploadFailed
             }
             official.checkCurrent()
-            if (response.statusCode in setOf(401, 403)) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
                 revalidateSession()
                 throw GuildException.AuthenticationRequired
             }
@@ -91,12 +101,14 @@ class GuildImageUploadApiService(
             val envelope = try { json.parseToJsonElement(response.body.decodeToString()) as? JsonObject }
                 catch (_: IllegalArgumentException) { null } ?: throw GuildException.InvalidResponse
             val code = (envelope["code"] as? JsonPrimitive)?.intOrNull
-            if (code == 10105) throw GuildException.IdentityConflict
-            if (code in setOf(401, 403, 10001, 10003, 10004, 10005, 10403)) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(code)) {
+                throw GuildException.IdentityConflict
+            }
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope)) {
                 revalidateSession()
                 throw GuildException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.accepts(code)) throw GuildException.Business(code)
+            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw GuildException.Business(code)
             val data = envelope["data"] as? JsonObject ?: throw GuildException.InvalidResponse
             val credentials = data["credentials"] as? JsonObject ?: throw GuildException.InvalidResponse
             val secretId = credentials.secret("tmpSecretId")
@@ -182,6 +194,3 @@ private fun validDirectory(value: String): Boolean = value.isNotBlank() && value
     segment.isNotEmpty() && segment != "." && segment != ".." &&
         segment.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
 }
-
-private fun Throwable.httpAuthenticationFailure(): Boolean = generateSequence(this) { it.cause }
-    .take(8).filterIsInstance<RisingStonesHttpException.ServerResponse>().any { it.statusCode in setOf(401, 403) }

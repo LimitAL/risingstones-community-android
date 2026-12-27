@@ -70,9 +70,9 @@
     <string name="forum_comment_image">Selected comment picture</string>
     <string name="forum_choose_image">Choose picture</string>
     <string name="forum_remove_image">Remove picture</string>
-    <string name="forum_image_limits">One PNG, JPEG, GIF or WebP picture, up to 21 MiB. Selecting stays on this device; sending uploads a still image.</string>
-    <string name="forum_image_too_large">Choose a picture no larger than 21 MiB.</string>
-    <string name="forum_image_unsupported">Choose a PNG, JPEG, GIF or WebP picture.</string>
+    <string name="forum_image_limits">One PNG, JPEG, GIF, WebP or HEIF picture, up to 20 MiB. Selecting stays on this device; sending uploads a still image.</string>
+    <string name="forum_image_too_large">Choose a picture no larger than 20 MiB.</string>
+    <string name="forum_image_unsupported">Choose a PNG, JPEG, GIF, WebP or HEIF picture.</string>
     <string name="forum_image_read_failed">The selected picture could not be opened. Choose it again.</string>
     <string name="forum_image_upload_failed">Picture upload failed. Your draft is still here.</string>
     <string name="forum_action_failed">The operation failed. Please try again.</string>
@@ -105,4 +105,10 @@
     <string name="forum_relay_dynamic">Share as update</string>
     <string name="forum_search_field_title">Search titles</string>
     <string name="forum_search_field_body">Search content</string>
+    <string name="forum_search_scope_posts">Topics</string>
+    <string name="forum_search_scope_users">Players</string>
+    <string name="forum_user_followers">%1$d followers</string>
+    <string name="forum_spoiler_hidden_post">This post contains spoiler content.</string>
+    <string name="forum_spoiler_reveal">Show content</string>
+    <string name="forum_spoiler_inline_hint">Spoiler content, tap to toggle</string>
 </resources>

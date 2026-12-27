@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentRules
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostVote
 import top.cxmeow.risingstones.feature.forum.domain.deadline
 import top.cxmeow.risingstones.feature.forum.presentation.OfficialForumDetailInteractionState
@@ -104,6 +105,17 @@ internal fun ForumCommentComposer(
                         modifier = Modifier.testTag("forum-open-emoji")) { Text(stringResource(R.string.forum_comment_emoji)) }
                     if (canMention) TextButton(onClick = { hideKeyboard(); model.openCommentMentionPicker() }, enabled = !busy,
                         modifier = Modifier.testTag("forum-open-mention")) { Text(stringResource(R.string.forum_comment_mention)) }
+                    Spacer(Modifier.weight(1f))
+                    val count = OfficialForumCommentRules.textLength(interaction.commentText)
+                    if (count * 5 > OfficialForumCommentRules.MaximumCommentLength * 4) {
+                        Text(
+                            text = "$count/${OfficialForumCommentRules.MaximumCommentLength}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (count >= OfficialForumCommentRules.MaximumCommentLength)
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically),
+                        )
+                    }
                 }
                 interaction.commentImage?.let { image ->
                     val preview = remember(image) {
@@ -140,7 +152,8 @@ internal fun ForumCommentComposer(
         confirmButton = {
             if (!editor.isEmojiPickerOpen && !editor.isMentionPickerOpen) TextButton(onClick = model::submitDraftComment,
                 enabled = !busy && model.canInteract &&
-                    (interaction.commentText.isNotBlank() || interaction.commentImage != null),
+                    (interaction.commentText.isNotBlank() || interaction.commentImage != null) &&
+                    OfficialForumCommentRules.isWithinLengthLimit(interaction.commentText),
                 modifier = Modifier.testTag("forum-submit-comment")) {
                 Text(stringResource(R.string.forum_send_comment))
             }

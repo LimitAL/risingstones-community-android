@@ -24,6 +24,9 @@ val surfaceArtifacts = mapOf(
     "glamour-data" to listOf("glamour-data"),
     "recruitment-data" to listOf("recruitment-data"),
     "personal-data-data" to listOf("personal-data-data"),
+    "settings-data" to listOf("settings-data"),
+    "safety-data" to listOf("safety-data"),
+    "adventure-review-data" to listOf("adventure-review-data"),
     "ui-compose" to listOf("ui-compose"),
     "forum-ui-compose" to listOf("forum-ui-compose"),
     "dynamic-ui-compose" to listOf("dynamic-ui-compose"),
@@ -32,6 +35,7 @@ val surfaceArtifacts = mapOf(
     "glamour-ui-compose" to listOf("glamour-ui-compose"),
     "personal-data-ui-compose" to listOf("personal-data-ui-compose"),
     "guild-ui-compose" to listOf("guild-ui-compose"),
+    "adventure-review-ui-compose" to listOf("adventure-review-ui-compose"),
     "aggregate" to listOf(
         "auth-webview",
         "forum-data",
@@ -43,6 +47,10 @@ val surfaceArtifacts = mapOf(
         "glamour-ui-compose",
         "personal-data-ui-compose",
         "guild-ui-compose",
+        "settings-data",
+        "safety-data",
+        "adventure-review-data",
+        "adventure-review-ui-compose",
     ),
 )
 val selectedArtifacts = requireNotNull(surfaceArtifacts[consumerSurface]) {

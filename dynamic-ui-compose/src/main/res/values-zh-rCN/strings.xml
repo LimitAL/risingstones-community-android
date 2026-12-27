@@ -23,6 +23,7 @@
     <string name="dynamic_origin_guide">转发攻略</string>
     <string name="dynamic_origin_glamour">转发幻化</string>
     <string name="dynamic_origin_recruitment">转发招募</string>
+    <string name="dynamic_origin_adventure_review">冒险点评</string>
     <string name="dynamic_unknown_author">社区成员</string>
     <string name="dynamic_open_author_profile">查看 %1$s 的社区主页</string>
     <string name="dynamic_like">点赞</string>
@@ -47,7 +48,7 @@
     <string name="dynamic_delete_dynamic_message">这条动态将被永久删除。</string>
     <string name="dynamic_action_auth">会话已更改，草稿已清除。</string>
     <string name="dynamic_action_unavailable">当前无法执行此操作。</string>
-    <string name="dynamic_image_invalid">图片不受支持、无法读取或大于 22 MB。</string>
+    <string name="dynamic_image_invalid">图片不受支持、无法读取或大于 20 MiB。</string>
     <string name="dynamic_upload_failed">图片上传失败，草稿已保留。</string>
     <string name="dynamic_action_failed">操作失败，草稿已保留。</string>
     <string name="dynamic_comment_invalid">请输入评论内容或选择图片。</string>
@@ -75,6 +76,10 @@
     <string name="dynamic_publish_move_earlier">向前移动</string>
     <string name="dynamic_publish_move_later">向后移动</string>
     <string name="dynamic_publish_content_required">请输入文字或表情后再发布。</string>
+    <string name="dynamic_publish_content_too_long">内容不能超过 1000 字。</string>
+    <string name="dynamic_spoiler_hidden">这条动态包含剧透内容。</string>
+    <string name="dynamic_spoiler_reveal">查看内容</string>
+    <string name="dynamic_spoiler_inline_hint">剧透内容，点击显示或隐藏</string>
     <string name="dynamic_publish_too_many_images">最多可以选择九张图片。</string>
     <string name="dynamic_publish_hint">分享新鲜事…</string>
     <string name="dynamic_recruitment_relay_title">分享招募</string>

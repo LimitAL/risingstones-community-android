@@ -11,8 +11,174 @@ class ProfileApiService(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider,
     private val json: Json = Json { ignoreUnknownKeys = true },
-) : ProfileService, ProfileUserSearchService, ProfileRecommendationService {
+) : ProfileService,
+    ProfileUserSearchService,
+    ProfileRecommendationService,
+    ProfileRelationService,
+    ProfilePanelService {
     override val canRead: Boolean get() = RisingStonesCapability.AccountRead in sessionProvider.capabilities
+
+    override suspend fun follow(uuid: String) {
+        val targetUuid = uuid.trim()
+        require(targetUuid.isNotEmpty())
+        val tempSuid = RisingStonesTempSuid.newTempSuid()
+        mutate(
+            endpoint = "userRelation/follow",
+            method = RisingStonesHttpMethod.Post,
+            query = listOf(q(RisingStonesTempSuid.ParameterName, tempSuid)),
+            body = RisingStonesFormEncoding.encodeBody(
+                "follow_uuid" to targetUuid,
+                RisingStonesTempSuid.ParameterName to tempSuid,
+            ),
+            contentType = RisingStonesFormEncoding.FormUrlEncodedContentType,
+            strictSuccess = true,
+        )
+    }
+
+    override suspend fun cancelFollow(uuid: String) {
+        val targetUuid = uuid.trim()
+        require(targetUuid.isNotEmpty())
+        val tempSuid = RisingStonesTempSuid.newTempSuid()
+        mutate(
+            endpoint = "userRelation/cancelFollow",
+            method = RisingStonesHttpMethod.Put,
+            query = listOf(q(RisingStonesTempSuid.ParameterName, tempSuid)),
+            body = buildJsonObject { put("follow_uuid", targetUuid) }.toString().encodeToByteArray(),
+            contentType = RisingStonesFormEncoding.JsonContentType,
+            strictSuccess = true,
+        )
+    }
+
+    override suspend fun bulkFollow(uuids: List<String>) {
+        val seen = linkedSetOf<String>()
+        val validUuids = uuids.map { it.trim() }.filter { it.isNotEmpty() && seen.add(it) }
+        if (validUuids.isEmpty()) return
+        val tempSuid = RisingStonesTempSuid.newTempSuid()
+        val fields = validUuids.mapIndexed { index, id -> "follow_uuidArr[$index]" to id } +
+            (RisingStonesTempSuid.ParameterName to tempSuid)
+        mutate(
+            endpoint = "userRelation/bulkFollow",
+            method = RisingStonesHttpMethod.Post,
+            query = listOf(q(RisingStonesTempSuid.ParameterName, tempSuid)),
+            body = RisingStonesFormEncoding.encodeBody(fields),
+            contentType = RisingStonesFormEncoding.FormUrlEncodedContentType,
+            strictSuccess = false,
+        )
+    }
+
+    override suspend fun fetchUserRecruitments(
+        uuid: String,
+        category: ProfileRecruitmentCategory,
+        page: Int,
+        limit: Int,
+    ): ProfilePanelPage<ProfileRecruitmentSummary> {
+        val targetUuid = uuid.trim()
+        require(targetUuid.isNotEmpty() && page >= 1 && limit >= 1)
+        if (category == ProfileRecruitmentCategory.Guild) {
+            val payload = getElementAllowNull("recruit/getUserGuildRecruit", listOf(q("uuid", targetUuid)))
+            val row = payload as? JsonObject ?: return ProfilePanelPage(emptyList(), 1, false)
+            if (row.flexibleInt("status") != 1) return ProfilePanelPage(emptyList(), 1, false)
+            val summary = recruitmentSummary(row, ProfileRecruitmentCategory.Guild)
+                ?: return ProfilePanelPage(emptyList(), 1, false)
+            return ProfilePanelPage(listOf(summary), 1, false)
+        }
+        val endpoint = when (category) {
+            ProfileRecruitmentCategory.Duty -> "recruit/getUserFbRecruitList"
+            ProfileRecruitmentCategory.Beginner -> "recruit/getUserNeRecruitList"
+            ProfileRecruitmentCategory.RolePlay -> "recruit/homePageRpRecruitList"
+            ProfileRecruitmentCategory.Other -> "recruit/getUserOtherRecruitList"
+            ProfileRecruitmentCategory.Guild -> error("Handled above")
+        }
+        val data = get(endpoint, listOf(q("uuid", targetUuid), q("page", page), q("limit", limit)))
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val items = rows.mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            if (row.flexibleInt("status") != 1) return@mapNotNull null
+            recruitmentSummary(row, category)
+        }
+        val total = sourceCount(data["count"])?.toInt()
+        return ProfilePanelPage(
+            items = items,
+            page = page,
+            hasMore = rows.size >= limit,
+            totalCount = total,
+        )
+    }
+
+    override suspend fun fetchUserGlamours(
+        owner: ProfileOwner,
+        page: Int,
+        limit: Int,
+        order: String,
+    ): ProfilePanelPage<ProfileGlamourSummary> {
+        require(page >= 1 && limit >= 1)
+        val params = owner.parameters() + listOf(
+            q("page", page),
+            q("limit", limit),
+            q("order", order.ifBlank { "latest" }),
+            q("title", ""),
+        )
+        val data = get("glamour/myGlamoursList", params)
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val items = rows.mapNotNull { glamourSummary(it as? JsonObject) }
+        val total = sourceCount(data["count"])
+        val hasMore = total?.let { page.toLong() * limit < it } ?: (rows.size >= limit)
+        return ProfilePanelPage(items, page, hasMore, total?.toInt())
+    }
+
+    override suspend fun fetchFavoriteRolePlayRecruitments(): List<ProfileRecruitmentSummary> {
+        val data = get("recruit/homePageStarRecruitRp", emptyList())
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val seen = hashSetOf<Int>()
+        return rows.mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            val summary = recruitmentSummary(row, ProfileRecruitmentCategory.RolePlay)
+                ?.copy(isListed = row.flexibleInt("status") == 1)
+                ?: return@mapNotNull null
+            if (!seen.add(summary.id)) return@mapNotNull null
+            summary
+        }
+    }
+
+    override suspend fun fetchFavoriteGlamourFolders(
+        owner: ProfileOwner,
+        page: Int,
+        limit: Int,
+    ): ProfilePanelPage<ProfileGlamourFavoriteFolder> {
+        require(page >= 1 && limit >= 1)
+        val params = owner.parameters() + listOf(q("page", page), q("limit", limit))
+        val data = get("glamour/myFavoritesList", params)
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val items = rows.mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            val id = row.flexibleInt("id")?.takeIf { it > 0 } ?: return@mapNotNull null
+            ProfileGlamourFavoriteFolder(
+                id = id,
+                name = meaningfulProfileText(row.text("name")).orEmpty(),
+                isDefault = row.flexibleInt("is_default", "isDefault") == 1,
+                isPublic = row.flexibleInt("is_public", "isPublic") == 1,
+                itemCount = row.flexibleInt("item_count", "itemCount", "glamour_num", "count") ?: 0,
+            )
+        }
+        val total = sourceCount(data["count"])
+        val hasMore = total?.let { page.toLong() * limit < it } ?: (rows.size >= limit)
+        return ProfilePanelPage(items, page, hasMore, total?.toInt())
+    }
+
+    override suspend fun fetchFavoriteGlamours(
+        folderId: Int,
+        page: Int,
+        limit: Int,
+    ): ProfilePanelPage<ProfileGlamourSummary> {
+        require(folderId > 0 && page >= 1 && limit >= 1)
+        val params = listOf(q("favorite_id", folderId), q("page", page), q("limit", limit))
+        val data = get("glamour/myFavoriteItemsList", params)
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val items = rows.mapNotNull { glamourSummary(it as? JsonObject) }
+        val total = sourceCount(data["count"])
+        val hasMore = total?.let { page.toLong() * limit < it } ?: (rows.size >= limit)
+        return ProfilePanelPage(items, page, hasMore, total?.toInt())
+    }
 
     override suspend fun fetchRecommendedUsers(): ProfileRecommendationSnapshot {
         val rows = getElement("userRelation/getUnFollowFriend", emptyList()) as? JsonArray
@@ -85,21 +251,38 @@ class ProfileApiService(
             (owner as? ProfileOwner.User)?.let { it.uuid == row.text("uuid") } == true)
         val value = profile(row, self)
         val detail = profileDetail(row)
+        val visibleGuild = self || !row.isPublishSwitchedOff("guild_publish")
+        val guildTag = if (visibleGuild) meaningfulProfileText(detail?.text("guild_tag")) else null
         val id = detail?.text("fc_id")?.trim()?.takeIf {
             it.isNotEmpty() && it.all { c -> c in '0'..'9' } && it.any { c -> c != '0' }
         }
-        val reference = if ((self || row.number("guild_publish") == 1) && id != null)
-            ProfileGuildReference(id, meaningfulProfileText(detail.text("guild_name"))) else null
+        val reference = if (visibleGuild && id != null)
+            ProfileGuildReference(id, meaningfulProfileText(detail.text("guild_name")), guildTag) else null
         val follow = row["followFansiNum"] as? JsonObject
-        return ProfileReadSnapshot(value, reference, ProfileReadCounts(
-            sourceCount(follow?.get("followNum")), sourceCount(follow?.get("fansNum")), sourceCount(row["beLikedNum"])),profileBadges(row,json))
+        val relation = selfCharacterFactText(row["relation"])?.toIntOrNull()
+        return ProfileReadSnapshot(
+            value,
+            reference,
+            ProfileReadCounts(
+                sourceCount(follow?.get("followNum")),
+                sourceCount(follow?.get("fansNum")),
+                sourceCount(row["beLikedNum"]),
+            ),
+            profileBadges(row, json),
+            relation,
+            guildTag,
+        )
     }
 
     /** Two read endpoints; a failed recent-events endpoint does not discard a valid character snapshot. */
     suspend fun fetchSelfCharacterProfile(): ProfileCharacterData {
         val row = get("userInfo/getUserInfo", emptyList())
         val id = row.text("uuid")?.takeIf(String::isNotBlank) ?: throw ProfileException.InvalidResponse
-        val name = row.text("character_name")?.takeIf(String::isNotBlank) ?: throw ProfileException.InvalidResponse
+        // iOS accepts the official single-item array and the equivalent object shape.
+        val detail = profileDetail(row)
+        val name = meaningfulProfileText(row.text("character_name"))
+            ?: meaningfulProfileText(detail?.text("character_name"))
+            ?: throw ProfileException.InvalidResponse
         val jobs = (row["careerLevel"] as? JsonArray)?.let { rows ->
             val parsed = rows.mapNotNull { element ->
                 val job = element as? JsonObject ?: return@mapNotNull null
@@ -111,32 +294,26 @@ class ProfileApiService(
             parsed.takeIf { it.size == rows.size && it.map { j -> j.name }.distinct().size == it.size }
         }
         val events = try {
-            val rows = getElement("userInfo/getResently", listOf(q("tempsuid", java.util.UUID.randomUUID()))) as? JsonArray
+            val rows = getElement("userInfo/getResently", emptyList()) as? JsonArray
                 ?: throw ProfileException.InvalidResponse
             val parsed = rows.mapNotNull { element ->
                 val event = element as? JsonObject ?: return@mapNotNull null
-                val detail = event.text("detail")?.trim()?.takeIf { it.isNotEmpty() && it != "-" } ?: return@mapNotNull null
+                val detailText = event.text("detail")?.trim()?.takeIf { it.isNotEmpty() && it != "-" } ?: return@mapNotNull null
                 val at = profileEventDate(event.text("log_time")) ?: return@mapNotNull null
-                ProfileCharacterEvent(event.text("event_type")?.takeIf(String::isNotBlank), detail, at)
+                ProfileCharacterEvent(event.text("event_type")?.takeIf(String::isNotBlank), detailText, at)
             }
             // Empty is authoritative only if the endpoint was structurally valid.
             parsed.takeIf { it.size == rows.size }?.distinctBy { it.occurredAt to it.detail }
                 ?.sortedWith(compareByDescending<ProfileCharacterEvent> { it.occurredAt }.thenBy { it.detail })
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { null }
-        // iOS accepts the official single-item array and the equivalent object shape.
-        val detail = when (val value = row["characterDetail"]) {
-            is JsonArray -> value.firstOrNull() as? JsonObject
-            is JsonObject -> value
-            else -> null
-        }
         val facts = detail?.let { values -> listOf(
             ProfileFactKind.CreatedAt to "create_time", ProfileFactKind.LastLogin to "last_login_time",
             ProfileFactKind.PlayTime to "play_time", ProfileFactKind.Housing to "house_info",
             ProfileFactKind.CrystalRank to "crystal_rank", ProfileFactKind.IslandSanctuaryRank to "newrank",
-        ).map { (kind, field) -> ProfileCharacterFact(kind, selfCharacterFactText(values[field]), row.text("${field}_publish")?.trim()?.lowercase() in setOf("0", "false")) } }
+        ).map { (kind, field) -> ProfileCharacterFact(kind, selfCharacterFactText(values[field]), row.isPublishSwitchedOff("${field}_publish")) } }
         return ProfileCharacterData(id, name, row.text("area_name").orEmpty(), row.text("group_name").orEmpty(),
-            jobs, row.number("career_publish") == 0, events, row.number("resently_publish") == 0, java.time.Instant.now(), facts)
+            jobs, row.isPublishSwitchedOff("career_publish"), events, row.isPublishSwitchedOff("resently_publish"), java.time.Instant.now(), facts)
     }
 
     override suspend fun readSection(query: ProfileListQuery): ProfilePage {
@@ -171,7 +348,10 @@ class ProfileApiService(
     private suspend fun get(path: String, parameters: List<RisingStonesApiQueryItem>): JsonObject =
         getElement(path, parameters) as? JsonObject ?: throw ProfileException.InvalidResponse
 
-    private suspend fun getElement(path: String, parameters: List<RisingStonesApiQueryItem>): JsonElement {
+    private suspend fun getElement(path: String, parameters: List<RisingStonesApiQueryItem>): JsonElement =
+        getElementAllowNull(path, parameters) ?: throw ProfileException.InvalidResponse
+
+    private suspend fun getElementAllowNull(path: String, parameters: List<RisingStonesApiQueryItem>): JsonElement? {
         if (!canRead) throw ProfileException.Unavailable
         return try {
             val authorizer = sessionProvider.currentAuthorizer() ?: throw ProfileException.AuthenticationRequired
@@ -187,31 +367,103 @@ class ProfileApiService(
     }
 
     private suspend fun request(authorizer: RisingStonesRequestAuthorizer, endpoint: String,
-        parameters: List<RisingStonesApiQueryItem>): JsonElement {
+        parameters: List<RisingStonesApiQueryItem>): JsonElement? {
         // Only the new fixed read endpoint is outside api/home; other profile paths are unchanged.
         val path = if (endpoint == "api/common/search") endpoint else "api/home/$endpoint"
         val headers = linkedMapOf<String, String>()
         authorizer.authorize(RisingStonesRequestContext(path, RisingStonesAuthenticationRequirement.Required,
             RisingStonesCapability.AccountRead), RisingStonesHeaderSink { key, value -> headers[key] = value })
-        val response = try { client.execute(RisingStonesApiRequest(path, query = parameters, headers = headers))
+        val response = try { client.execute(RisingStonesApiRequest(path, query = parameters.withTempSuid(), headers = headers))
         } catch (error: CancellationException) { throw error
         } catch (error: Exception) {
-            val status = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<RisingStonesHttpException.ServerResponse>().firstOrNull()?.statusCode
-            if (status in listOf(401, 403)) throw ProfileException.AuthenticationRequired
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ||
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+            ) {
+                throw ProfileException.AuthenticationRequired
+            }
             throw ProfileException.Network
         }
-        if (response.statusCode in listOf(401, 403)) throw ProfileException.AuthenticationRequired
+        if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+            throw ProfileException.AuthenticationRequired
+        }
         if (response.statusCode !in 200..299) throw ProfileException.Network
         val envelope = try { json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
         } catch (_: IllegalArgumentException) { null } ?: throw ProfileException.InvalidResponse
         val code = envelope.number("code")
-        if (if (endpoint == "userRelation/getUnFollowFriend") code == 10000 else RisingStonesResponsePolicy.accepts(code)) {
-            return envelope["data"]?.takeUnless { it is JsonNull } ?: throw ProfileException.InvalidResponse
+        if (RisingStonesResponsePolicy.isStrictSuccess(code)) {
+            return envelope["data"]?.takeUnless { it is JsonNull }
         }
-        when (code) {
-            10001, 10403, 10105 -> throw ProfileException.AuthenticationRequired
-            null -> throw ProfileException.InvalidResponse
+        when {
+            RisingStonesIdentityConflictDetector.isIdentityConflict(envelope) ||
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope) ->
+                throw ProfileException.AuthenticationRequired
+            code == null -> throw ProfileException.InvalidResponse
+            else -> throw ProfileException.Business(code)
+        }
+    }
+
+    private suspend fun mutate(
+        endpoint: String,
+        method: RisingStonesHttpMethod,
+        query: List<RisingStonesApiQueryItem>,
+        body: ByteArray,
+        contentType: String,
+        strictSuccess: Boolean,
+    ) {
+        if (!canRead) throw ProfileException.Unavailable
+        val authorizer = sessionProvider.currentAuthorizer() ?: throw ProfileException.AuthenticationRequired
+        val path = "api/home/$endpoint"
+        val headers = linkedMapOf<String, String>()
+        authorizer.authorize(
+            RisingStonesRequestContext(
+                path,
+                RisingStonesAuthenticationRequirement.Required,
+                RisingStonesCapability.AccountRead,
+            ),
+            RisingStonesHeaderSink { key, value -> headers[key] = value },
+        )
+        val response = try {
+            client.execute(
+                RisingStonesApiRequest(
+                    path = path,
+                    method = method,
+                    query = query,
+                    headers = headers,
+                    body = body,
+                    contentType = contentType,
+                ),
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ||
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+            ) {
+                throw ProfileException.AuthenticationRequired
+            }
+            throw ProfileException.Network
+        }
+        if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+            throw ProfileException.AuthenticationRequired
+        }
+        if (response.statusCode !in 200..299) throw ProfileException.Network
+        val envelope = try {
+            json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
+        } catch (_: IllegalArgumentException) {
+            null
+        } ?: throw ProfileException.InvalidResponse
+        val code = envelope.number("code")
+        val accepted = if (strictSuccess) {
+            RisingStonesResponsePolicy.isStrictSuccess(code)
+        } else {
+            RisingStonesResponsePolicy.acceptsWithFallback(code)
+        }
+        if (accepted) return
+        when {
+            RisingStonesIdentityConflictDetector.isIdentityConflict(envelope) ||
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope) ->
+                throw ProfileException.AuthenticationRequired
+            code == null -> throw ProfileException.InvalidResponse
             else -> throw ProfileException.Business(code)
         }
     }
@@ -220,7 +472,7 @@ class ProfileApiService(
 private fun profile(row: JsonObject, self: Boolean): CommunityProfile {
     val id = row.text("uuid")?.takeIf(String::isNotBlank) ?: throw ProfileException.InvalidResponse
     val detail = profileDetail(row)
-    fun visible(flag: String) = self || row.number(flag) == 1
+    fun visible(flag: String) = self || !row.isPublishSwitchedOff(flag)
     val fields = listOf(
         ProfileFactKind.Guild to "guild_name", ProfileFactKind.CreatedAt to "create_time",
         ProfileFactKind.LastLogin to "last_login_time", ProfileFactKind.PlayTime to "play_time",
@@ -248,10 +500,15 @@ private fun profile(row: JsonObject, self: Boolean): CommunityProfile {
         val item = element as? JsonObject ?: return@mapNotNull null
         val name = item.text("achieve_name") ?: return@mapNotNull null
         val achievementId = item.text("achieve_id") ?: return@mapNotNull null
-        ProfileAchievement(achievementId, name, item.text("achieve_detail").orEmpty(), item.text("achieve_time"))
+        val typeId = selfCharacterFactText(item["medal_type_id"]) ?: selfCharacterFactText(item["type_id"])
+        val typeName = meaningfulProfileText(item.text("medal_type")) ?: meaningfulProfileText(item.text("type_name"))
+        ProfileAchievement(achievementId, name, item.text("achieve_detail").orEmpty(), item.text("achieve_time"), typeId, typeName)
     }
     val follow = row["followFansiNum"] as? JsonObject
-    return CommunityProfile(id, row.text("character_name").orEmpty(), row.text("area_name").orEmpty(),
+    val characterName = meaningfulProfileText(row.text("character_name"))
+        ?: meaningfulProfileText(detail?.text("character_name"))
+        ?: ""
+    return CommunityProfile(id, characterName, row.text("area_name").orEmpty(),
         row.text("group_name").orEmpty(), profileImage(row.text("avatar")), row.text("profile").orEmpty(),
         self, follow?.number("followNum")?.coerceAtLeast(0) ?: 0, follow?.number("fansNum")?.coerceAtLeast(0) ?: 0,
         row.number("beLikedNum")?.coerceAtLeast(0) ?: 0, facts,
@@ -331,9 +588,14 @@ private fun selfCharacterFactText(value: JsonElement?): String? {
     return meaningfulProfileText(raw)
 }
 
-private fun profileDetail(row: JsonObject): JsonObject? = when(val value = row["characterDetail"]) {
-    is JsonObject -> value
+private fun JsonObject.isPublishSwitchedOff(flag: String): Boolean {
+    val raw = selfCharacterFactText(this[flag])?.lowercase() ?: return false
+    return raw == "0" || raw == "false"
+}
+
+private fun profileDetail(row: JsonObject): JsonObject? = when (val value = row["characterDetail"]) {
     is JsonArray -> value.firstOrNull() as? JsonObject
+    is JsonObject -> value
     else -> null
 }
 private fun sourceCount(value: JsonElement?): Long? {
@@ -386,4 +648,94 @@ private fun mentionRows(rows:JsonArray):Triple<List<ProfileMentionCandidate>,Int
             meaningfulProfileText(row.text("group_name")).orEmpty(),profileImage(row.text("avatar")))
     }
     return Triple(candidates,invalid,duplicates)
+}
+
+private fun JsonObject.flexibleInt(vararg keys: String): Int? =
+    keys.firstNotNullOfOrNull { key ->
+        val scalar = this[key] as? JsonPrimitive ?: return@firstNotNullOfOrNull null
+        if (!scalar.isString && scalar.booleanOrNull != null) return@firstNotNullOfOrNull null
+        scalar.intOrNull ?: scalar.contentOrNull?.trim()?.toIntOrNull()
+    }
+
+private fun recruitmentSummary(
+    row: JsonObject,
+    category: ProfileRecruitmentCategory,
+): ProfileRecruitmentSummary? {
+    val id = row.flexibleInt("id")?.takeIf { it > 0 } ?: return null
+    val title = when (category) {
+        ProfileRecruitmentCategory.Duty ->
+            meaningfulProfileText(row.text("fb_name"))
+                ?: meaningfulProfileText(row.text("title"))
+                ?: return null
+        ProfileRecruitmentCategory.Guild ->
+            meaningfulProfileText(row.text("guild_name"))
+                ?: meaningfulProfileText(row.text("title"))
+                ?: return null
+        ProfileRecruitmentCategory.Beginner ->
+            meaningfulProfileText(row.text("title")) ?: "—"
+        ProfileRecruitmentCategory.RolePlay ->
+            meaningfulProfileText(row.text("rp_name"))
+                ?: meaningfulProfileText(row.text("title"))
+                ?: return null
+        ProfileRecruitmentCategory.Other ->
+            meaningfulProfileText(row.text("title")) ?: return null
+    }
+    val authorName = meaningfulProfileText(row.text("character_name")).orEmpty()
+    val badge = when (category) {
+        ProfileRecruitmentCategory.Duty -> meaningfulProfileText(row.text("fb_type"))
+        ProfileRecruitmentCategory.Guild -> meaningfulProfileText(row.text("guild_tag"))
+        ProfileRecruitmentCategory.Beginner -> null
+        ProfileRecruitmentCategory.RolePlay -> meaningfulProfileText(row.text("rp_type"))
+        ProfileRecruitmentCategory.Other -> meaningfulProfileText(row.text("category_name"))
+    }
+    val summary = meaningfulProfileText(row.text("detail_mask"))
+        ?: meaningfulProfileText(row.text("guild_describe"))
+        ?: meaningfulProfileText(row.text("introduce"))
+    val sourceLocation = listOfNotNull(
+        meaningfulProfileText(row.text("area_name")),
+        meaningfulProfileText(row.text("group_name")),
+    ).joinToString(" · ").takeIf(String::isNotEmpty)
+    val targetLocation = listOfNotNull(
+        meaningfulProfileText(row.text("target_area_name")),
+        meaningfulProfileText(row.text("target_group_name")),
+    ).joinToString(" · ").takeIf(String::isNotEmpty)
+    val coverUrl = profileImage(row.text("cover_pic"))
+        ?: profileImage(row.text("guild_pic"))
+        ?: profileImage(row.text("pic_url"))
+    return ProfileRecruitmentSummary(
+        id = id,
+        category = category,
+        title = title,
+        badge = badge,
+        summary = summary,
+        authorName = authorName,
+        authorUuid = selfCharacterFactText(row["uuid"]),
+        avatarUrl = profileImage(row.text("avatar")),
+        sourceLocation = sourceLocation,
+        targetLocation = targetLocation,
+        coverUrl = coverUrl,
+        isListed = row.flexibleInt("status") == 1,
+    )
+}
+
+private fun glamourSummary(row: JsonObject?): ProfileGlamourSummary? {
+    if (row == null) return null
+    val id = row.flexibleInt("id", "glamour_id", "glamourId")?.takeIf { it > 0 } ?: return null
+    val mainImage = profileImage(row.text("main_image") ?: row.text("mainImage"))
+    val extraImages = images(row.text("images"))
+    val allImages = (listOfNotNull(mainImage) + extraImages).distinct()
+    return ProfileGlamourSummary(
+        id = id,
+        title = meaningfulProfileText(row.text("title")).orEmpty(),
+        description = meaningfulProfileText(row.text("desc")).orEmpty(),
+        imageUrls = allImages,
+        authorName = meaningfulProfileText(row.text("character_name") ?: row.text("characterName")).orEmpty(),
+        authorUuid = selfCharacterFactText(row["uuid"]),
+        avatarUrl = profileImage(row.text("avatar")),
+        likes = row.flexibleInt("likes") ?: 0,
+        favorites = row.flexibleInt("favorites") ?: 0,
+        isLiked = (row.flexibleInt("is_like", "isLike") ?: 0) != 0,
+        isFavorite = (row.flexibleInt("is_favorite", "isFavorite") ?: 0) != 0,
+        createdAt = meaningfulProfileText(row.text("glamour_created_at") ?: row.text("created_at")),
+    )
 }

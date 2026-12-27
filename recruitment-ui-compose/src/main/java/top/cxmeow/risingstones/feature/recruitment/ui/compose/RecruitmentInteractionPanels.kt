@@ -119,13 +119,25 @@ internal fun RecruitmentInteractionPanels(state: DutyRecruitmentUiState,
 internal fun RecruitmentResponseActions(state: DutyRecruitmentUiState, interaction: RecruitmentInteractionState,
     model: DutyRecruitmentViewModel) {
     val supported = state.board == RecruitmentBoardKind.Duty && state.dutyDetail != null ||
-        state.board == RecruitmentBoardKind.Beginner && state.communityDetail?.summary?.beginner != null
+        state.board == RecruitmentBoardKind.Beginner && state.communityDetail?.summary?.beginner != null ||
+        model.supportsGuildAndOtherRespond && (
+            state.board == RecruitmentBoardKind.Guild && state.communityDetail?.summary?.guild != null ||
+                state.board == RecruitmentBoardKind.Other && state.communityDetail?.summary?.other != null
+        )
     if (!supported) return
-    val responded = state.dutyDetail?.isResponded == true || state.communityDetail?.summary?.beginner?.isResponded == true
+    val responded = state.dutyDetail?.isResponded == true ||
+        state.communityDetail?.summary?.beginner?.isResponded == true ||
+        model.supportsGuildAndOtherRespond && (
+            state.communityDetail?.summary?.guild?.isResponded == true ||
+                state.communityDetail?.summary?.other?.isResponded == true
+        )
     if (responded) {
         Text(stringResource(R.string.recruitment_responded), style = MaterialTheme.typography.titleSmall)
         val contact = state.responseContactInfo?.takeIf(String::isNotBlank) ?: if (state.notice == RecruitmentNotice.ResponseSubmitted && !interaction.hasRefreshedResponseContact) null
-            else (state.dutyDetail?.contactInfo ?: state.communityDetail?.summary?.beginner?.recruiterContactInfo)?.takeIf(String::isNotBlank)
+            else (state.dutyDetail?.contactInfo
+                ?: state.communityDetail?.summary?.beginner?.recruiterContactInfo
+                ?: state.communityDetail?.summary?.guild?.recruiterContactInfo
+                ?: state.communityDetail?.summary?.other?.recruiterContactInfo)?.takeIf(String::isNotBlank)
         if (contact != null) RecruitmentContactInfo(contact)
         else Text(stringResource(R.string.recruitment_contact_unavailable), style = MaterialTheme.typography.bodySmall)
     } else if (model.canRespond) {
@@ -155,6 +167,16 @@ internal fun RecruitmentRolePlayContent(state: DutyRecruitmentUiState, interacti
     model: DutyRecruitmentViewModel) {
     val browsing by model.browsingState.collectAsStateWithLifecycle()
     val authors by model.authorState.collectAsStateWithLifecycle()
+    val starred = state.communityDetail?.summary?.rolePlay?.isStarred
+    if (starred != null && model.supportsGuildAndOtherRespond) {
+        OutlinedButton(
+            onClick = model::toggleRolePlayStar,
+            enabled = model.canInteract && !interaction.isTogglingStar,
+            modifier = Modifier.testTag("recruitment-toggle-rp-star"),
+        ) {
+            Text(stringResource(if (starred) R.string.recruitment_unstar else R.string.recruitment_star))
+        }
+    }
     Text(stringResource(R.string.recruitment_roleplay_extras), fontWeight = FontWeight.SemiBold)
     state.rating?.let { Text(stringResource(R.string.recruitment_rating, it.averageScore, it.totalCount)) }
     if (state.isLoadingRating) LinearProgressIndicator(Modifier.fillMaxWidth())

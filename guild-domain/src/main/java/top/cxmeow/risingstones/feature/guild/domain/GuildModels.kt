@@ -1,5 +1,7 @@
 package top.cxmeow.risingstones.feature.guild.domain
 
+import java.time.Instant
+
 /** Guild identifiers stay as decimal strings so parsing does not impose an unverified integer range. */
 data class GuildId(val value: String) {
     init {
@@ -21,7 +23,14 @@ data class GuildHousing(
     val visibility: GuildHousingVisibility,
     val description: String?,
     val remainingDays: String?,
-)
+) {
+    /** Numeric day count when [remainingDays] is an integer or finite decimal string (e.g. `"30"` or `"30.0"`). */
+    val remainingDaysInt: Int?
+        get() = remainingDays?.trim()?.takeIf(String::isNotEmpty)?.let { raw ->
+            raw.toIntOrNull()
+                ?: raw.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()
+        }
+}
 
 data class GuildInfo(
     val id: GuildId,
@@ -108,7 +117,7 @@ data class GuildPhotoSummary(
     val isLiked: Boolean,
 )
 
-data class GuildPhotoDetail(
+data class GuildPhotoDetail @JvmOverloads constructor(
     val id: Int,
     val guildId: GuildId,
     val photoUrl: String,
@@ -122,7 +131,85 @@ data class GuildPhotoDetail(
     val commentCount: Int,
     val likeCount: Int,
     val isLiked: Boolean,
-)
+    val photoUrls: List<String> = listOf(photoUrl),
+    val title: String? = null,
+    val createdAt: Instant? = null,
+    val isMine: Boolean = false,
+) {
+    /** Preserves the original 12-argument JVM copy entry point for already-compiled hosts. */
+    fun copy(
+        id: Int,
+        guildId: GuildId,
+        photoUrl: String,
+        authorUuid: String?,
+        characterName: String,
+        areaName: String,
+        groupName: String,
+        avatarUrl: String?,
+        relayCount: Int,
+        commentCount: Int,
+        likeCount: Int,
+        isLiked: Boolean,
+    ): GuildPhotoDetail = GuildPhotoDetail(
+        id = id,
+        guildId = guildId,
+        photoUrl = photoUrl,
+        authorUuid = authorUuid,
+        characterName = characterName,
+        areaName = areaName,
+        groupName = groupName,
+        avatarUrl = avatarUrl,
+        relayCount = relayCount,
+        commentCount = commentCount,
+        likeCount = likeCount,
+        isLiked = isLiked,
+        photoUrls = if (photoUrl == this.photoUrl) photoUrls else listOf(photoUrl),
+        title = title,
+        createdAt = createdAt,
+        isMine = isMine,
+    )
+
+    companion object {
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: GuildPhotoDetail,
+            id: Int,
+            guildId: GuildId?,
+            photoUrl: String?,
+            authorUuid: String?,
+            characterName: String?,
+            areaName: String?,
+            groupName: String?,
+            avatarUrl: String?,
+            relayCount: Int,
+            commentCount: Int,
+            likeCount: Int,
+            isLiked: Boolean,
+            mask: Int,
+            marker: Any?,
+        ): GuildPhotoDetail = source.copy(
+            id = if (mask and 1 != 0) source.id else id,
+            guildId = if (mask and 2 != 0) source.guildId else requireNotNull(guildId),
+            photoUrl = if (mask and 4 != 0) source.photoUrl else requireNotNull(photoUrl),
+            authorUuid = if (mask and 8 != 0) source.authorUuid else authorUuid,
+            characterName = if (mask and 16 != 0) source.characterName else requireNotNull(characterName),
+            areaName = if (mask and 32 != 0) source.areaName else requireNotNull(areaName),
+            groupName = if (mask and 64 != 0) source.groupName else requireNotNull(groupName),
+            avatarUrl = if (mask and 128 != 0) source.avatarUrl else avatarUrl,
+            relayCount = if (mask and 256 != 0) source.relayCount else relayCount,
+            commentCount = if (mask and 512 != 0) source.commentCount else commentCount,
+            likeCount = if (mask and 1024 != 0) source.likeCount else likeCount,
+            isLiked = if (mask and 2048 != 0) source.isLiked else isLiked,
+        )
+    }
+}
+
+enum class GuildPhotoSubCommentOrder(val wireValue: String) {
+    Earliest("earliest"),
+    Hottest("hottest"),
+    Latest("latest"),
+}
 
 data class GuildPhotoComment(
     val id: Int,
@@ -165,6 +252,12 @@ interface GuildService {
         pageTime: String? = null,
     ): GuildPage<GuildPhotoComment>
     suspend fun replies(rootParentId: Int, page: Int = 1): GuildPage<GuildPhotoComment>
+
+    suspend fun replies(
+        rootParentId: Int,
+        page: Int = 1,
+        order: GuildPhotoSubCommentOrder,
+    ): GuildPage<GuildPhotoComment> = replies(rootParentId, page)
 }
 
 sealed class GuildException(message: String) : Exception(message) {

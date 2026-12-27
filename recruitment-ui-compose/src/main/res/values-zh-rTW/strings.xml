@@ -115,4 +115,6 @@
     <string name="recruitment_image_link">開啟圖片連結</string>
     <string name="recruitment_open_author">查看社群個人主頁</string>
     <string name="recruitment_relay_dynamic">轉發到動態</string>
+    <string name="recruitment_star">收藏</string>
+    <string name="recruitment_unstar">已收藏</string>
 </resources>

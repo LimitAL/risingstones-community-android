@@ -153,25 +153,39 @@ class ProfileApiServiceTest {
         }
     }
 
-    @Test fun acceptedCodesReadProfilesWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
-        for (code in listOf(10000, 10002)) {
-            val transport = Transport(Profile).apply { this.code = code; message = "未登录" }
-            val provider = Provider()
-            val service = ProfileApiService(client(transport), provider)
-            val self = service.fetchProfile(ProfileOwner.Self)
-            assertTrue(self.isSelf)
-            val other = service.fetchProfile(ProfileOwner.User("other-fixture"))
-            assertFalse(other.isSelf)
-            assertFalse(other.toString().contains("Hidden"))
-            assertEquals(2, transport.requests.size)
-            assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get &&
-                it.url.toHttpUrl().encodedPath == "/api/home/userInfo/getUserInfo" })
-            assertEquals(0, provider.refreshes)
-        }
+    @Test fun strictSuccessReadsProfilesWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
+        val transport = Transport(Profile).apply { this.code = 10000; message = "未登录" }
+        val provider = Provider()
+        val service = ProfileApiService(client(transport), provider)
+        val self = service.fetchProfile(ProfileOwner.Self)
+        assertTrue(self.isSelf)
+        val other = service.fetchProfile(ProfileOwner.User("other-fixture"))
+        assertFalse(other.isSelf)
+        assertFalse(other.toString().contains("Hidden guild"))
+        assertFalse(other.toString().contains("Hidden career"))
+        assertEquals(2, transport.requests.size)
+        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get &&
+            it.url.toHttpUrl().encodedPath == "/api/home/userInfo/getUserInfo" &&
+            !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() })
+        assertEquals(0, provider.refreshes)
     }
 
-    @Test fun alternateAcceptedCodeReadsEverySectionAndKeepsEmptyResultsValid() = runTest {
-        val transport = Transport("{}").apply { code = 10002 }
+    @Test fun nonSuccessCode10002IsRejectedAsBusinessErrorWithoutRefreshing() = runTest {
+        val transport = Transport(Profile).apply { code = 10002; message = "未登录" }
+        val provider = Provider()
+        val service = ProfileApiService(client(transport), provider)
+        try { service.fetchProfile(ProfileOwner.Self); fail() } catch (e: ProfileException.Business) {
+            assertEquals(10002, e.code)
+        }
+        for (section in ProfileSection.entries.filter { it != ProfileSection.Overview }) {
+            try { service.readSection(ProfileListQuery(ProfileOwner.Self, section)); fail() }
+            catch (e: ProfileException.Business) { assertEquals(10002, e.code) }
+        }
+        assertEquals(0, provider.refreshes)
+    }
+
+    @Test fun strictSuccessReadsEverySectionAndKeepsEmptyAndMalformedPayloadsDistinct() = runTest {
+        val transport = Transport("{}").apply { code = 10000 }
         val provider = Provider()
         val service = ProfileApiService(client(transport), provider)
         val sections = ProfileSection.entries.filter { it != ProfileSection.Overview }
@@ -186,12 +200,7 @@ class ProfileApiServiceTest {
         assertEquals(sections.size * 2, transport.requests.size)
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
         assertEquals(0, provider.refreshes)
-    }
 
-    @Test fun alternateAcceptedCodeStillRejectsMissingProfileAndListPayloadsWithoutRefreshing() = runTest {
-        val transport = Transport("null").apply { code = 10002 }
-        val provider = Provider()
-        val service = ProfileApiService(client(transport), provider)
         for (data in listOf("null", "[]", "{}", """{"rows":[{}]}""")) {
             transport.data = data
             val previous = transport.requests.size
@@ -204,19 +213,23 @@ class ProfileApiServiceTest {
         assertEquals(0, provider.refreshes)
     }
 
-    @Test fun hiddenValuesAreRemovedFromOtherProfilesIncludingUnknownVisibilityFlags() = runTest {
+    @Test fun explicitZeroAndFalsePrivacySwitchesRemoveValuesWhileDefaultIsVisible() = runTest {
         val transport = Transport(Profile)
         val profile = service(transport).fetchProfile(ProfileOwner.User("other-fixture"))
         assertFalse(profile.isSelf)
-        assertTrue(profile.facts.filter { it.kind != ProfileFactKind.Housing }.all {
-            it.visibility == ProfileVisibility.Private && it.value == null
-        })
+        assertEquals(ProfileVisibility.Private, profile.facts.single { it.kind == ProfileFactKind.Guild }.visibility)
+        assertNull(profile.facts.single { it.kind == ProfileFactKind.Guild }.value)
+        assertEquals(ProfileVisibility.Private, profile.facts.single { it.kind == ProfileFactKind.PlayTime }.visibility)
+        assertNull(profile.facts.single { it.kind == ProfileFactKind.PlayTime }.value)
         assertEquals("Public house", profile.facts.single { it.kind == ProfileFactKind.Housing }.value)
         assertTrue(profile.careers.isEmpty())
-        assertTrue(profile.achievements.isEmpty())
         assertEquals(ProfileVisibility.Private, profile.careerVisibility)
-        assertEquals(ProfileVisibility.Private, profile.achievementVisibility)
-        assertFalse(profile.toString().contains("Hidden"))
+        // achieve_publish=2 is neither "0" nor "false", so it defaults to visible matching iOS isSwitchedOff.
+        assertEquals(ProfileVisibility.Visible, profile.achievementVisibility)
+        assertEquals("Hidden achievement", profile.achievements.single().name)
+        assertFalse(profile.toString().contains("Hidden guild"))
+        assertFalse(profile.toString().contains("Hidden career"))
+        assertFalse(profile.toString().contains("Hidden play time"))
         assertNull(profile.avatarUrl)
         assertEquals("other-fixture", transport.requests.single().url.toHttpUrl().queryParameter("uuid"))
     }
@@ -231,15 +244,22 @@ class ProfileApiServiceTest {
         assertNull(transport.requests.single().url.toHttpUrl().queryParameter("uuid"))
     }
 
-    @Test fun publicFlagsExposeOnlyTheirCorrespondingFields() = runTest {
+    @Test fun publicFlagsAndBlankNameFallbackFromCharacterDetail() = runTest {
         val transport = Transport(Profile.replace("\"guild_publish\":0", "\"guild_publish\":1")
-            .replace("\"career_publish\":0", "\"career_publish\":1")
-            .replace("\"achieve_publish\":2", "\"achieve_publish\":1"))
+            .replace("\"career_publish\":0", "\"career_publish\":1"))
         val profile = service(transport).fetchProfile(ProfileOwner.User("fixture"))
         assertEquals("Hidden guild", profile.facts.single { it.kind == ProfileFactKind.Guild }.value)
         assertEquals(1, profile.careers.size)
         assertEquals(1, profile.achievements.size)
         assertNull(profile.facts.single { it.kind == ProfileFactKind.PlayTime }.value)
+
+        for (detail in listOf(
+            """[{"character_name":"Detail Name"}]""",
+            """{"character_name":"Detail Name"}""",
+        )) {
+            transport.data = """{"uuid":"mock","character_name":"   ","characterDetail":$detail}"""
+            assertEquals("Detail Name", service(transport).fetchProfile(ProfileOwner.User("mock")).name)
+        }
     }
 
     @Test fun favoritesAreSelfOnlyAndPostsUsePostsIdRatherThanAnotherRecordId() = runTest {
@@ -285,9 +305,9 @@ class ProfileApiServiceTest {
         assertFalse(page.hasMore)
     }
 
-    @Test fun authRetriesOnceAndUnavailableCapabilitySendsNothing() = runTest {
-        for (code in listOf(10001, 10403, 10105)) {
-            val transport = Transport("{}").apply { this.code = code }
+    @Test fun authRetriesOnceOnHttpAuthKeywordsOrConflictAndUnavailableCapabilitySendsNothing() = runTest {
+        for ((code, msg) in listOf(401 to "private", 10003 to "未登录", 10105 to "conflict")) {
+            val transport = Transport("{}").apply { this.code = code; this.message = msg }
             val provider = Provider()
             val service = ProfileApiService(client(transport), provider)
             try { service.fetchProfile(ProfileOwner.Self); fail() } catch (_: ProfileException.AuthenticationRequired) { }
@@ -297,6 +317,13 @@ class ProfileApiServiceTest {
             try { service.fetchProfile(ProfileOwner.Self); fail() } catch (_: ProfileException.Unavailable) { }
             assertEquals(2, transport.requests.size)
             assertTrue(transport.requests.all { it.headers["User-Agent"] == "Fixture login UA" })
+        }
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val transport = Transport("{}").apply { this.code = code; this.message = "business failure" }
+            val provider = Provider()
+            try { ProfileApiService(client(transport), provider).fetchProfile(ProfileOwner.Self); fail() }
+            catch (e: ProfileException.Business) { assertEquals(code, e.code) }
+            assertEquals(0, provider.refreshes)
         }
     }
 
@@ -345,4 +372,4 @@ private class Transport(var data: String) : RisingStonesHttpClient {
         return RisingStonesHttpResponse(200, emptyMap(), """{"code":$code,"msg":"$message","data":$data}""".encodeToByteArray())
     }
 }
-private val Profile = """{"uuid":"fixture-person","character_name":"Fixture person","avatar":"https://untrusted.test/avatar", "career_publish":0,"guild_publish":0,"house_info_publish":1,"achieve_publish":2,"characterDetail":[{"guild_name":"Hidden guild","play_time":"Hidden play time","house_info":"Public house"}],"careerLevel":[{"career":"Hidden career","character_level":"90"}],"achieveInfo":[{"achieve_id":"1","achieve_name":"Hidden achievement","achieve_detail":"Hidden detail"}],"followFansiNum":{"followNum":2,"fansNum":3},"beLikedNum":"4"}"""
+private val Profile = """{"uuid":"fixture-person","character_name":"Fixture person","avatar":"https://untrusted.test/avatar", "career_publish":0,"guild_publish":0,"play_time_publish":false,"house_info_publish":1,"achieve_publish":2,"characterDetail":[{"guild_name":"Hidden guild","play_time":"Hidden play time","house_info":"Public house"}],"careerLevel":[{"career":"Hidden career","character_level":"90"}],"achieveInfo":[{"achieve_id":"1","achieve_name":"Hidden achievement","achieve_detail":"Hidden detail"}],"followFansiNum":{"followNum":2,"fansNum":3},"beLikedNum":"4"}"""

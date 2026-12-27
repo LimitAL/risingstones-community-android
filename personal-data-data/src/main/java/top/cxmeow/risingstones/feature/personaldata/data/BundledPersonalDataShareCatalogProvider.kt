@@ -43,10 +43,15 @@ class BundledPersonalDataShareCatalogProvider : PersonalDataShareResourceService
         is PersonalDataShareImage.Cover -> when (image.kind) {
             PersonalDataShareKind.Fishing -> StaticImageBase + "ff14_3d76515f2ed4ff71.png"
             PersonalDataShareKind.Glamour -> StaticImageBase + "ff14_83038ecea0a484cc.png"
-            PersonalDataShareKind.Frontline -> StaticImageBase + "ff14_4a3bbd691f4c3875.png"
+            PersonalDataShareKind.Frontline,
+            PersonalDataShareKind.FrontlineWeekly,
+            PersonalDataShareKind.FrontlineBattlefield -> StaticImageBase + "ff14_4a3bbd691f4c3875.png"
             PersonalDataShareKind.Occult -> StaticImageBase + "ff14_85a1d50894a27f02.png"
             PersonalDataShareKind.Savage -> "https://static.web.sdo.com/jijiamobile/pic/ff14/ffstones/savage/default.png"
-            PersonalDataShareKind.Ultimate -> personalDataUltimateCoverUrl(1363)
+            PersonalDataShareKind.Ultimate,
+            PersonalDataShareKind.UltimateEncounter -> personalDataUltimateCoverUrl(1363)
+            PersonalDataShareKind.DeepDungeon,
+            PersonalDataShareKind.Overview -> null
         }
         is PersonalDataShareImage.UltimateCover -> personalDataUltimateCoverUrl(image.territoryType)
         is PersonalDataShareImage.UltimateMedal -> personalDataUltimateMedalImageUrl(image.territoryType)

@@ -1,7 +1,5 @@
 package top.cxmeow.risingstones.feature.guild.data
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,8 +10,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import top.cxmeow.risingstones.core.auth.RisingStonesAuthenticationRequirement
 import top.cxmeow.risingstones.core.auth.RisingStonesCapability
 import top.cxmeow.risingstones.core.auth.RisingStonesCapabilityAttemptGuard
@@ -35,12 +36,19 @@ import top.cxmeow.risingstones.feature.guild.domain.GuildLabelId
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoActionEligibility
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoCommentDraft
 import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoLikeResult
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoRelayDraft
 import top.cxmeow.risingstones.feature.guild.domain.GuildUploadedImage
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
-import top.cxmeow.risingstones.network.RisingStonesHttpException
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesFormEncoding
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
+import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
+import top.cxmeow.risingstones.network.withTempSuid
+import top.cxmeow.risingstones.network.withTempSuidField
 
 internal class GuildCommentOwnershipRegistry {
     private val observedIds = ConcurrentHashMap.newKeySet<Int>()
@@ -207,7 +215,10 @@ internal class GuildActionApiDelegate(
             fields = listOf("photo_id" to photoId.toString()),
         ) { data ->
             val primitive = data as? JsonPrimitive ?: throw GuildException.InvalidResponse
-            val value = primitive.takeIf { !it.isString }?.intOrNull
+            if (!primitive.isString && primitive.booleanOrNull != null) {
+                throw GuildException.InvalidResponse
+            }
+            val value = primitive.intOrNull ?: primitive.contentOrNull?.trim()?.toIntOrNull()
                 ?: throw GuildException.InvalidResponse
             when (value) {
                 1 -> GuildPhotoLikeResult.Liked
@@ -215,6 +226,25 @@ internal class GuildActionApiDelegate(
                 else -> throw GuildException.InvalidResponse
             }
         }
+    }
+
+    suspend fun relayPhoto(scope: GuildActionScope, draft: GuildPhotoRelayDraft) {
+        val fields = buildList {
+            draft.mentions.distinct().forEachIndexed { index, mention ->
+                add("atInfo[$index][uuid]" to mention.uuid)
+                add("atInfo[$index][character_name]" to mention.characterName)
+            }
+            add("content" to draft.contentHtml.ifBlank { DefaultRelayContent })
+            add("scope" to draft.scope.wireValue)
+            add("photo_id" to draft.photoId.toString())
+        }
+        write(
+            scope.officialFor(sessionProvider),
+            RelayPhotoPath,
+            RisingStonesHttpMethod.Post,
+            fields = fields,
+            acceptedCodes = setOf(RisingStonesResponsePolicy.SuccessCode),
+        )
     }
 
     suspend fun commentPhoto(scope: GuildActionScope, draft: GuildPhotoCommentDraft) {
@@ -241,11 +271,10 @@ internal class GuildActionApiDelegate(
 
     suspend fun deleteOwnComment(scope: GuildActionScope, commentId: Int) {
         requireEligible(commentEligibility(scope, commentId).deleteOwnComment)
-        write(
+        deleteJson(
             scope.officialFor(sessionProvider),
             DeleteCommentPath,
-            RisingStonesHttpMethod.Delete,
-            fields = listOf("comment_id" to commentId.toString()),
+            buildJsonObject { put("comment_id", commentId) },
         )
     }
 
@@ -284,7 +313,7 @@ internal class GuildActionApiDelegate(
         return CurrentIdentity(
             characterId = data.optionalPositiveDecimal("character_id"),
             uuid = data.optionalIdentity("uuid"),
-            guildIdState = (data["characterDetail"] as? JsonObject).guildIdState("fc_id"),
+            guildIdState = data["characterDetail"].characterDetailObject().guildIdState("fc_id"),
         )
     }
 
@@ -344,13 +373,72 @@ internal class GuildActionApiDelegate(
         throw GuildException.Network
     }
 
+    private suspend fun deleteJson(
+        scope: OfficialGuildActionScope,
+        path: String,
+        body: JsonObject,
+    ) {
+        executeWrite(
+            scope = scope,
+            path = path,
+            acceptedCodes = setOf(RisingStonesResponsePolicy.SuccessCode),
+            buildRequest = { headers ->
+                RisingStonesApiRequest.jsonDelete(
+                    path = path,
+                    body = body,
+                    query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                    headers = headers,
+                    json = json,
+                )
+            },
+            validate = { Unit },
+        )
+    }
+
     private suspend fun <T> write(
         scope: OfficialGuildActionScope,
         path: String,
         method: RisingStonesHttpMethod,
         fields: List<Pair<String, String>> = emptyList(),
         query: List<RisingStonesApiQueryItem> = emptyList(),
-        acceptedCodes: Set<Int> = setOf(10000, 10002),
+        acceptedCodes: Set<Int> = setOf(RisingStonesResponsePolicy.SuccessCode),
+        validate: (JsonElement?) -> T,
+    ): T {
+        val requestQuery = query.withTempSuid()
+        val requestFields = if (method == RisingStonesHttpMethod.Post) fields.withTempSuidField() else fields
+        return executeWrite(
+            scope = scope,
+            path = path,
+            acceptedCodes = acceptedCodes,
+            buildRequest = { headers ->
+                if (method == RisingStonesHttpMethod.Post) {
+                    RisingStonesApiRequest.formPost(
+                        path = path,
+                        query = requestQuery,
+                        fields = requestFields,
+                        headers = headers,
+                    )
+                } else {
+                    RisingStonesApiRequest(
+                        path = path,
+                        method = method,
+                        query = requestQuery,
+                        headers = headers,
+                        body = requestFields.takeIf { it.isNotEmpty() }
+                            ?.let(RisingStonesFormEncoding::encodeBody),
+                        contentType = RisingStonesFormEncoding.FormUrlEncodedContentType,
+                    )
+                }
+            },
+            validate = validate,
+        )
+    }
+
+    private suspend fun <T> executeWrite(
+        scope: OfficialGuildActionScope,
+        path: String,
+        acceptedCodes: Set<Int>,
+        buildRequest: (Map<String, String>) -> RisingStonesApiRequest,
         validate: (JsonElement?) -> T,
     ): T {
         currentCoroutineContext().ensureActive()
@@ -378,21 +466,15 @@ internal class GuildActionApiDelegate(
             }
             currentCoroutineContext().ensureActive()
             if (!guard.isCurrent()) throw GuildException.AuthenticationRequired
-            val request = RisingStonesApiRequest(
-                path = path,
-                method = method,
-                query = query,
-                headers = headers,
-                body = fields.takeIf { it.isNotEmpty() }?.formBody(),
-                contentType = FormContentType,
-            )
             val response = try {
-                client.execute(request)
+                client.execute(buildRequest(headers))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                val status = error.serverStatus()
-                if (status == 401 || status == 403) {
+                if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                    throw GuildException.IdentityConflict
+                }
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
                     refreshAfterAuthenticationFailure()
                     throw GuildException.AuthenticationRequired
                 }
@@ -400,15 +482,16 @@ internal class GuildActionApiDelegate(
             }
             currentCoroutineContext().ensureActive()
             if (!guard.isCurrent()) throw GuildException.AuthenticationRequired
-            if (response.statusCode == 401 || response.statusCode == 403) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
                 refreshAfterAuthenticationFailure()
                 throw GuildException.AuthenticationRequired
             }
             if (response.statusCode != 200) throw GuildException.Network
             val envelope = parseWriteEnvelope(response.body)
             when {
-                envelope.code == 10105 -> throw GuildException.IdentityConflict
-                envelope.code in AuthenticationFailureCodes -> {
+                RisingStonesIdentityConflictDetector.isIdentityConflict(envelope.code) ->
+                    throw GuildException.IdentityConflict
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope.code, envelope.message) -> {
                     refreshAfterAuthenticationFailure()
                     throw GuildException.AuthenticationRequired
                 }
@@ -431,7 +514,7 @@ internal class GuildActionApiDelegate(
         method: RisingStonesHttpMethod,
         fields: List<Pair<String, String>> = emptyList(),
         query: List<RisingStonesApiQueryItem> = emptyList(),
-        acceptedCodes: Set<Int> = setOf(10000, 10002),
+        acceptedCodes: Set<Int> = setOf(RisingStonesResponsePolicy.SuccessCode),
     ) {
         write(scope, path, method, fields, query, acceptedCodes) { Unit }
     }
@@ -443,7 +526,9 @@ internal class GuildActionApiDelegate(
             null
         } ?: throw GuildException.InvalidResponse
         val code = root.strictInt("code") ?: throw GuildException.InvalidResponse
-        return WriteEnvelope(code, root["data"])
+        val message = (root["msg"] as? JsonPrimitive)?.contentOrNull
+            ?: (root["message"] as? JsonPrimitive)?.contentOrNull
+        return WriteEnvelope(code, message, root["data"])
     }
 
     private suspend fun refreshAfterAuthenticationFailure(): Boolean {
@@ -472,7 +557,7 @@ private sealed interface IdState {
 
 private data class GuildRelation(val masterCharacterId: String?)
 private data class PhotoRelation(val guildId: GuildId, val authorUuid: String?)
-private data class WriteEnvelope(val code: Int, val data: JsonElement?)
+private data class WriteEnvelope(val code: Int, val message: String?, val data: JsonElement?)
 
 private suspend fun OfficialGuildActionScope.requireCurrent() {
     currentCoroutineContext().ensureActive()
@@ -548,6 +633,12 @@ private fun JsonObject.optionalPositiveDecimal(name: String): String? {
     return value
 }
 
+private fun JsonElement?.characterDetailObject(): JsonObject? = when (this) {
+    is JsonArray -> firstOrNull() as? JsonObject
+    is JsonObject -> this
+    else -> null
+}
+
 private fun JsonObject?.guildIdState(name: String): IdState {
     val objectValue = this ?: return IdState.Unknown
     val element = objectValue[name] ?: return IdState.Unknown
@@ -572,18 +663,6 @@ private fun JsonObject.strictInt(name: String): Int? {
 private fun query(name: String, value: Any): RisingStonesApiQueryItem =
     RisingStonesApiQueryItem(name, value.toString())
 
-private fun List<Pair<String, String>>.formBody(): ByteArray =
-    joinToString("&") { (name, value) -> "${name.formEncoded()}=${value.formEncoded()}" }
-        .encodeToByteArray()
-
-private fun String.formEncoded(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.name())
-
-private fun Throwable.serverStatus(): Int? = generateSequence(this) { it.cause }
-    .filterIsInstance<RisingStonesHttpException.ServerResponse>()
-    .firstOrNull()
-    ?.statusCode
-
-private const val FormContentType = "application/x-www-form-urlencoded; charset=utf-8"
 private const val LabelsPath = "api/home/guild/getGuildLabelList"
 private const val CharacterInfoPath = "api/home/groupAndRole/getCharacterBindInfo"
 private const val GuildInfoPath = "api/home/guild/getGuildInfo"
@@ -594,5 +673,5 @@ private const val LikePhotoPath = "api/home/guild/likePhoto"
 private const val CommentPhotoPath = "api/home/guild/commentPhoto"
 private const val DeleteCommentPath = "api/home/guild/deleteComment"
 private const val DeleteGuildPhotoPath = "api/home/guild/deleteGuildPhoto"
-
-private val AuthenticationFailureCodes = setOf(401, 403, 10001, 10003, 10004, 10005, 10403)
+private const val RelayPhotoPath = "api/home/guild/relayPhoto"
+private const val DefaultRelayContent = "分享了内容："

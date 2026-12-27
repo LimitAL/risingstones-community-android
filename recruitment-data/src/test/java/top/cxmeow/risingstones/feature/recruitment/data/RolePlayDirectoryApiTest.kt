@@ -59,10 +59,28 @@ class RolePlayDirectoryApiTest {
         assertEquals("/api/home/recruit/getMemberDetail", url.encodedPath)
         assertEquals(setOf("id", "tempsuid"), url.queryParameterNames)
         assertEquals("8", url.queryParameter("id"))
-        transport.data = """{"member_name":"Member"}"""
+        transport.data = """{"member_name":"Member","detail":"Plain detail fallback"}"""
         val unknownParent = transport.service().fetchRolePlayMemberDetail(9)
         assertEquals(9, unknownParent.id)
         assertNull(unknownParent.recruitmentId)
+        assertEquals("Plain detail fallback", unknownParent.description)
+    }
+
+    @Test
+    fun paginatedActivityListSendsPageAndLimitAndPreservesHiddenStatusZeroItems() = runBlocking {
+        val transport = DirectoryTransport("""{"count":"3","rows":[{"id":5,"rp_id":42,"act_name":"Hidden","status":0,"act_status":1},{"id":8,"rp_id":42,"act_name":"Visible","status":1}]}""")
+        val page = transport.service().fetchRolePlayActivityPage(RolePlayActivityQuery(42, page = 2, limit = 2))
+        assertEquals(listOf(5, 8), page.items.map { it.id })
+        assertEquals(listOf(0, 1), page.items.map { it.status })
+        assertEquals(3, page.totalCount)
+        assertEquals(2, page.page)
+        assertTrue(page.hasMore)
+        val url = transport.requests.single().url.toHttpUrl()
+        assertEquals("/api/home/recruit/getRecruitRpActListByRpId", url.encodedPath)
+        assertEquals(setOf("id", "page", "limit", "tempsuid"), url.queryParameterNames)
+        assertEquals("42", url.queryParameter("id"))
+        assertEquals("2", url.queryParameter("page"))
+        assertEquals("2", url.queryParameter("limit"))
     }
 
     @Test
@@ -127,15 +145,23 @@ class RolePlayDirectoryApiTest {
     }
 
     @Test
-    fun accepted10002UsesExistingAuthorizationWithoutRefreshOrAdditionalRequests() = runBlocking {
+    fun strict10000UsesExistingAuthorizationAndRejects10002WithoutRefresh() = runBlocking {
         for (action in actions) {
-            val transport = DirectoryTransport(validCombinedData).apply { code = 10002; message = "未登录" }
+            val transport = DirectoryTransport(validCombinedData).apply { code = 10000; message = "未登录" }
             val session = DirectorySession()
             action(transport.service(session))
             assertEquals(1, transport.requests.size)
             assertEquals(0, session.refreshes)
             assertEquals(listOf(RisingStonesCapability.RecruitmentWrite), session.contexts.map { it.capability })
             assertEquals(setOf(RisingStonesCapability.RecruitmentWrite), session.capabilities)
+
+            val rejectedTransport = DirectoryTransport(validCombinedData).apply { code = 10002; message = "未登录" }
+            val rejectedSession = DirectorySession()
+            val error = assertThrows(DutyRecruitmentException.Business::class.java) {
+                runBlocking { action(rejectedTransport.service(rejectedSession)) }
+            }
+            assertEquals(10002, error.code)
+            assertEquals(0, rejectedSession.refreshes)
         }
     }
 

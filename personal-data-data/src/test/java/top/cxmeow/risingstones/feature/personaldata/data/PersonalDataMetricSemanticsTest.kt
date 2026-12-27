@@ -133,7 +133,7 @@ class PersonalDataMetricSemanticsTest {
     }
 
     @Test
-    fun fishingSavageAndGlamourUseTheirFirstSummaryRowWithoutAggregating() = runBlocking {
+    fun fishingUsesFirstRowWhileSavageAndGlamourAggregateAcrossAllRows() = runBlocking {
         val service = service(
             "fishTotal1" to """[{"total_times":"12","succ_rate":"0.845"},{"total_times":"50","succ_rate":"0.1"}]""",
             "getLingShiTotal" to """[{"territory_num":"12","elapsed_time":"19.5"},{"territory_num":"50","elapsed_time":"300"}]""",
@@ -146,31 +146,43 @@ class PersonalDataMetricSemanticsTest {
         )
         assertEquals(
             listOf(
-                PersonalDataMetric("territory_num", "12", PersonalDataMetricUnit.Pieces),
-                PersonalDataMetric("elapsed_time", "19.5", PersonalDataMetricUnit.Hours),
+                PersonalDataMetric("territory_num", "62", PersonalDataMetricUnit.Pieces),
+                PersonalDataMetric("elapsed_time", "319.5", PersonalDataMetricUnit.Hours),
             ),
             service.fetchBoardContent(PersonalDataBoard.Savage).metrics,
         )
         assertEquals(
             listOf(
-                PersonalDataMetric("washing_num", "4", PersonalDataMetricUnit.Times),
-                PersonalDataMetric("vanity_times", "302", PersonalDataMetricUnit.Times),
+                PersonalDataMetric("washing_num", "10", PersonalDataMetricUnit.Times),
+                PersonalDataMetric("vanity_times", "1202", PersonalDataMetricUnit.Times),
             ),
             service.fetchBoardContent(PersonalDataBoard.Glamour).metrics,
         )
     }
 
     @Test
-    fun emptyFirstSummaryRowDoesNotBorrowMetricsFromLaterRows() = runBlocking {
+    fun emptyFirstRowLeavesFishingEmptyWhileSavageAndGlamourSumRemainingRows() = runBlocking {
         val service = service(
             "fishTotal1" to """[{}, {"total_times":"50","succ_rate":"0.1"}]""",
             "getLingShiTotal" to """[{}, {"territory_num":"50","elapsed_time":"300"}]""",
             "getDressTotal7" to """[{}, {"washing_num":"6","vanity_times":"900"}]""",
         )
 
-        for (board in listOf(PersonalDataBoard.Fishing, PersonalDataBoard.Savage, PersonalDataBoard.Glamour)) {
-            assertTrue("$board", service.fetchBoardContent(board).metrics.isEmpty())
-        }
+        assertTrue(service.fetchBoardContent(PersonalDataBoard.Fishing).metrics.isEmpty())
+        assertEquals(
+            listOf(
+                PersonalDataMetric("territory_num", "50", PersonalDataMetricUnit.Pieces),
+                PersonalDataMetric("elapsed_time", "300", PersonalDataMetricUnit.Hours),
+            ),
+            service.fetchBoardContent(PersonalDataBoard.Savage).metrics,
+        )
+        assertEquals(
+            listOf(
+                PersonalDataMetric("washing_num", "6", PersonalDataMetricUnit.Times),
+                PersonalDataMetric("vanity_times", "900", PersonalDataMetricUnit.Times),
+            ),
+            service.fetchBoardContent(PersonalDataBoard.Glamour).metrics,
+        )
     }
 
     @Test

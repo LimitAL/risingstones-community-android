@@ -119,7 +119,9 @@ class PersonalDataReadingApiTest {
             assertNull("proportion $raw", result.proportion)
             assertNull("days $raw", result.days)
         }
-        assertNull(service("""[{"race":"Race","gender":"Female","continue_rate":84.5,"continue_days":1.5}]""")
+        assertEquals(0.845, service("""[{"race":"Race","gender":"Female","continue_rate":84.5,"continue_days":1.5}]""")
+            .fetchRaceUsage().single().proportion)
+        assertNull(service("""[{"race":"Race","gender":"Female","continue_rate":100.5,"continue_days":1.5}]""")
             .fetchRaceUsage().single().proportion)
         assertNull(service("""[{"race":"Race","gender":"Female","continue_days":9223372036854775808}]""")
             .fetchRaceUsage().single().days)
@@ -194,13 +196,21 @@ class PersonalDataReadingApiTest {
         }
     }
 
-    @Test fun accepted10002UsesPayloadValidationAndDoesNotRefreshBecauseOfMessageText() = runTest {
+    @Test fun strictSuccessRejects10002AndDoesNotRefreshBecauseOfMessageText() = runTest {
         val session = ReadingSession()
-        val transport = ReadingTransport { _, _ -> envelope("""{"code":10002,"msg":"未登录","data":[]}""") }
+        val transport = ReadingTransport { _, _ -> envelope("""{"code":10000,"msg":"未登录","data":[]}""") }
         repeat(4) { assertEquals(emptyList<Any>(), read(service(session, transport), it)) }
         assertEquals(4, transport.requests.size)
         assertEquals(0, session.refreshes)
-        assertMissing { service(ReadingSession(), ReadingTransport { _, _ -> envelope("""{"code":10002}""") }).fetchRaceUsage() }
+        assertMissing { service(ReadingSession(), ReadingTransport { _, _ -> envelope("""{"code":10000}""") }).fetchRaceUsage() }
+        val rejected = service(session, ReadingTransport { _, _ -> envelope("""{"code":10002,"msg":"未登录","data":[]}""") })
+        try {
+            rejected.fetchRaceUsage()
+            fail("10002 must be rejected")
+        } catch (error: PersonalDataException.Business) {
+            assertEquals(10002, error.code)
+        }
+        assertEquals(0, session.refreshes)
     }
 
     @Test fun httpRecoveryRetainsOriginalUserAgentAndHasOneBudgetForEnvelopeFailure() = runTest {
@@ -211,7 +221,7 @@ class PersonalDataReadingApiTest {
         assertEquals(listOf("Fixture browser UA", "Fixture browser UA"), transport.requests.map { it.headers["User-Agent"] })
 
         val exhaustedSession = ReadingSession()
-        val exhausted = ReadingTransport { _, count -> if (count == 1) envelope("{}", 401) else envelope("""{"code":10001}""") }
+        val exhausted = ReadingTransport { _, count -> if (count == 1) envelope("{}", 401) else envelope("""{"code":10403,"msg":"请先登录"}""") }
         assertAuthentication { service(exhaustedSession, exhausted).fetchGlamourSetRecords() }
         assertEquals(1, exhaustedSession.refreshes)
         assertEquals(2, exhausted.requests.size)

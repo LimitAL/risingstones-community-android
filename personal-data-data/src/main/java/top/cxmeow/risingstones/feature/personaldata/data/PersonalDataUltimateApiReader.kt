@@ -46,7 +46,14 @@ internal class PersonalDataUltimateApiReader(private val reader: PersonalDataReq
             PersonalDataUltimateSection.Phases -> PersonalDataUltimateData.Phases(
                 mappedRows("gaoNanPhase6", query) { row -> UltimatePhaseRecord(row.requiredText("phase"), row["log_time"].recordTime()) })
             PersonalDataUltimateSection.Deaths -> PersonalDataUltimateData.Deaths(
-                mappedRows("gaoNanDeadPoint5", query) { row -> UltimateDeathRecord(row["point_x"].coordinate(), row["point_y"].coordinate()) })
+                mappedRows("gaoNanDeadPoint5", query) { row ->
+                    UltimateDeathRecord(
+                        x = row["point_x"].coordinate(),
+                        y = row["point_y"].coordinate(),
+                        period = row["period"].text(),
+                        occurredAt = row["dead_time"].recordTime(),
+                    )
+                })
         }
     }
 

@@ -176,8 +176,8 @@ private fun String.emojiHtml(publishing: Boolean): String = buildString {
             append("<span class=\"at-emo\" contenteditable=\"false\">[emo")
             append(match.groupValues[1]).append("]</span>")
         } else {
-            append("<img class=\"at-emo\" src=\"https://static.web.sdo.com/jijiamobile/pic/ff14/2023ffstone/emo")
-            append(match.groupValues[1]).append(".png\">")
+            append("<span class=\"at-emo\">[emo")
+            append(match.groupValues[1]).append("]</span>")
         }
         cursor = match.range.last + 1
     }

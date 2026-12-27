@@ -35,4 +35,9 @@
     <string name="rising_stones_capability_guild_read">我的部隊與相簿</string>
     <string name="rising_stones_capability_guild_write">部隊互動</string>
     <string name="rising_stones_capability_guild_image_upload">部隊圖片上傳</string>
+    <string name="rising_stones_capability_settings">帳號設定</string>
+    <string name="rising_stones_capability_safety">安全與封鎖</string>
+    <string name="rising_stones_capability_glamour_write">投影台互動</string>
+    <string name="rising_stones_capability_avatar_image_upload">頭像圖片上傳</string>
+    <string name="rising_stones_capability_recruitment_image_upload">招募圖片上傳</string>
 </resources>

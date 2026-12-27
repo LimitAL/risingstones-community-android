@@ -1,6 +1,7 @@
 package top.cxmeow.risingstones.feature.account.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -94,8 +95,14 @@ private fun JsonObject.firstNestedString(keys: Set<String>): String? {
                 ?.let { return it }
         }
     }
-    values.filterIsInstance<JsonObject>().forEach { child ->
-        child.firstNestedString(keys)?.let { return it }
+    values.forEach { value ->
+        when (value) {
+            is JsonObject -> value.firstNestedString(keys)?.let { return it }
+            is JsonArray -> value.forEach { child ->
+                (child as? JsonObject)?.firstNestedString(keys)?.let { return it }
+            }
+            else -> Unit
+        }
     }
     return null
 }

@@ -20,6 +20,11 @@ internal fun PersonalDataShareKind.titleResource(): Int = when (this) {
     PersonalDataShareKind.Frontline -> R.string.personal_data_board_frontline
     PersonalDataShareKind.Ultimate -> R.string.personal_data_board_ultimate
     PersonalDataShareKind.Occult -> R.string.exploration_occult
+    PersonalDataShareKind.DeepDungeon -> R.string.exploration_deep
+    PersonalDataShareKind.Overview -> R.string.personal_data_title
+    PersonalDataShareKind.FrontlineWeekly -> R.string.personal_data_section_weekly
+    PersonalDataShareKind.FrontlineBattlefield -> R.string.personal_data_section_maps
+    PersonalDataShareKind.UltimateEncounter -> R.string.personal_data_board_ultimate
 }
 
 internal class ShareCardContentBuilder(private val context: Context, private val zone: ZoneId) {

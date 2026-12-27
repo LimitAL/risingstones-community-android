@@ -40,6 +40,8 @@ import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataIdentity
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataMetric
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataMetricUnit
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataOfficialCatalogs
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataOpenAcknowledgeType
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataOpenAcknowledgementService
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataSection
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataShareImage
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataShareKind
@@ -72,6 +74,7 @@ import top.cxmeow.risingstones.feature.personaldata.domain.UltimatePhaseProgress
 import top.cxmeow.risingstones.feature.personaldata.domain.UltimateTeammate
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
 import top.cxmeow.risingstones.feature.personaldata.data.phantomWeaponItemIconUrl as phantomItemIconUrl
 import top.cxmeow.risingstones.feature.personaldata.data.phantomWeaponElementIconUrl as phantomElementIconUrl
 import top.cxmeow.risingstones.feature.personaldata.data.phantomWeaponLensImageUrl as phantomLensImageUrl
@@ -81,12 +84,14 @@ class PersonalDataApiService(
     private val sessionProvider: RisingStonesSessionProvider,
     private val catalogProvider: PersonalDataCatalogProvider = EmptyPersonalDataCatalogProvider,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
-    private val temporarySessionId: String = UUID.randomUUID().toString(),
+    private val temporarySessionId: String? = null,
     private val cacheIdentityRead: suspend (suspend () -> PersonalDataIdentity) -> PersonalDataIdentity = { read -> read() },
 ) : PersonalDataPhantomWeaponService, PersonalDataDashboardService, PersonalDataFrontlineService,
-    PersonalDataUltimateService, PersonalDataShareResourceService, PersonalDataNativeExplorationService {
-    private val reader = PersonalDataRequestReader(risingStonesClient, sessionProvider, json, temporarySessionId)
-    private val exploration = ExplorationApiReader(risingStonesClient, sessionProvider, json, temporarySessionId)
+    PersonalDataUltimateService, PersonalDataShareResourceService, PersonalDataNativeExplorationService,
+    PersonalDataOpenAcknowledgementService {
+    private fun nextTempSuid(): String = temporarySessionId ?: RisingStonesTempSuid.newTempSuid()
+    private val reader = PersonalDataRequestReader(risingStonesClient, sessionProvider, json, ::nextTempSuid)
+    private val exploration = ExplorationApiReader(risingStonesClient, sessionProvider, json, ::nextTempSuid)
     private val reading = PersonalDataReadingApiReader(reader)
     private val dashboard = PersonalDataDashboardApiReader(reader, reading)
     private val frontline = PersonalDataFrontlineApiReader(reader)
@@ -177,6 +182,18 @@ class PersonalDataApiService(
         return PersonalDataAvailability(data.mapValues { (_, value) -> value.scalarText.orEmpty() })
     }
 
+    override suspend fun acknowledgeDataOpen(type: String) {
+        val normalized = type.trim()
+        require(normalized in PersonalDataOpenAcknowledgeType.allWireValues) {
+            "Unsupported data-open acknowledgement type: $type"
+        }
+        reader.read(
+            path = "api/home/sysMsg/myDataOpen",
+            query = listOf(q("type", normalized)),
+            strictSuccess = false,
+        )
+    }
+
     override suspend fun fetchBoardContent(board: PersonalDataBoard): PersonalDataBoardContent {
         if (board == PersonalDataBoard.Ultimate) throw PersonalDataException.UnsupportedBoard(board)
         val definition = definitions.getValue(board)
@@ -202,6 +219,8 @@ class PersonalDataApiService(
             val summary = when (board) {
                 PersonalDataBoard.Frontline -> periods.firstOrNull { it.kind == FrontlinePeriodKind.Total }?.metrics
                     ?: emptyList()
+                PersonalDataBoard.Savage, PersonalDataBoard.Glamour ->
+                    aggregateMetrics(summaryRows, definition.metrics)
                 else -> metrics(summaryRows.firstOrNull().orEmpty(), definition.metrics)
             }
             currentCoroutineContext().ensureActive()
@@ -318,6 +337,22 @@ class PersonalDataApiService(
             } ?: return@mapNotNull null
             PersonalDataMetric(definition.field, value, definition.unit)
         }
+
+    private fun aggregateMetrics(
+        rows: List<Map<String, JsonElement>>,
+        definitions: List<MetricDefinition>,
+    ): List<PersonalDataMetric> = definitions.mapNotNull { definition ->
+        val values = rows.mapNotNull { row ->
+            val raw = (row[definition.field] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            val number = raw.toDoubleOrNull()?.takeIf(Double::isFinite) ?: return@mapNotNull null
+            raw.toBigDecimalOrNull()?.takeIf { number.isFinite() }
+        }
+        if (values.isEmpty()) return@mapNotNull null
+        val total = values.fold(BigDecimal.ZERO, BigDecimal::add).stripTrailingZeros()
+        val formatted = if (total.compareTo(BigDecimal.ZERO) == 0) "0" else total.toPlainString()
+        PersonalDataMetric(definition.field, formatted, definition.unit)
+    }
 
     private fun ultimateSummary(row: JsonObject): UltimateEncounterSummary? {
         val territory = row.exactInt("territory_type", "territoryType") ?: return null

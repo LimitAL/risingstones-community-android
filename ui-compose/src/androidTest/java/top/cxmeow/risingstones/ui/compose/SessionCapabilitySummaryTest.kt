@@ -98,6 +98,11 @@ class SessionCapabilitySummaryTest {
             GuildImageUpload=false
             DynamicWrite=false
             DynamicImageUpload=false
+            Settings=false
+            Safety=false
+            GlamourWrite=false
+            AvatarImageUpload=false
+            RecruitmentImageUpload=false
         """.trimIndent()
 
         assertEquals(expectedReport, sanitizedCapabilityReport(activeSession))

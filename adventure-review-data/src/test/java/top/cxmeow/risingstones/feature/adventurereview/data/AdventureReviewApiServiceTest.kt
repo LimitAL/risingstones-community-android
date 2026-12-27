@@ -16,7 +16,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import top.cxmeow.risingstones.core.auth.RisingStonesCapability
+import top.cxmeow.risingstones.core.auth.RisingStonesCapabilityAttempt
+import top.cxmeow.risingstones.core.auth.RisingStonesExplicitCapabilityProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
+import top.cxmeow.risingstones.core.auth.RisingStonesRequestContext
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewCommentOrder
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewDynamicSharing
@@ -33,6 +36,7 @@ import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewRic
 import top.cxmeow.risingstones.feature.adventurereview.domain.AdventureReviewScore
 import top.cxmeow.risingstones.network.OkHttpRisingStonesHttpClient
 import top.cxmeow.risingstones.network.RisingStonesHttpClient
+import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
 import top.cxmeow.risingstones.network.RisingStonesHttpResponse
@@ -442,6 +446,279 @@ class AdventureReviewApiServiceTest {
         assertNotNull(error)
         assertEquals(10001, error?.code)
         assertEquals("条目不存在", error?.detail)
+    }
+
+    @Test
+    fun strictSuccessRejects10002AndNonAuth1xxxxDoesNotRefresh() = runTest {
+        server.enqueue(MockResponse(code = 200, body = """{"code":10002,"msg":"未登录","data":[]}"""))
+        val rejected = runCatching { mockService().fetchItemDetail(1) }.exceptionOrNull()
+        assertTrue(rejected is AdventureReviewException.Business)
+        assertEquals(10002, (rejected as AdventureReviewException.Business).code)
+
+        var refreshes = 0
+        val countingProvider = object : RisingStonesSessionProvider {
+            override val capabilities = setOf(RisingStonesCapability.AccountRead, RisingStonesCapability.ForumWrite)
+            override suspend fun currentAuthorizer() = RisingStonesRequestAuthorizer { _, sink ->
+                sink.set("cookie", "ff14risingstones=old")
+            }
+            override suspend fun refreshAuthorizer(): RisingStonesRequestAuthorizer {
+                refreshes++
+                return RisingStonesRequestAuthorizer { _, sink -> sink.set("cookie", "ff14risingstones=new") }
+            }
+        }
+        val client = RisingStonesPublicApiClient(
+            transport = OkHttpRisingStonesHttpClient(OkHttpClient()),
+            baseUrls = listOf(server.url("/").toString()),
+        )
+        val service = AdventureReviewApiService(client, countingProvider)
+
+        // 10403 without auth keyword must NOT trigger refresh
+        server.enqueue(MockResponse(code = 200, body = """{"code":10403,"msg":"操作太快，请稍后再试","data":[]}"""))
+        val rateLimited = runCatching { service.fetchSidebar() }.exceptionOrNull()
+        assertTrue(rateLimited is AdventureReviewException.Business)
+        assertEquals(0, refreshes)
+
+        // 10403 with auth keyword triggers one refresh and succeeds on retry
+        server.enqueue(MockResponse(code = 200, body = """{"code":10403,"msg":"请先登录","data":[]}"""))
+        enqueueSuccess("""{"spoiler_mask":0,"sidebar":[]}""")
+        val sidebar = service.fetchSidebar()
+        assertEquals(1, refreshes)
+        assertFalse(sidebar.isSpoilerMasked)
+    }
+
+    @Test
+    fun reportCategoriesAndPublishMalformedOrDirectIntMatchIos() = runTest {
+        enqueueSuccess("""{"rows":[{"id":"3","name":"剧透"}]}""")
+        val categories = mockService(authenticated = false).fetchReportCategories()
+        assertEquals(3, categories.single().id)
+        assertEquals("剧透", categories.single().name)
+        val catReq = server.takeRequest()
+        assertEquals("/api/home/reportAppeal/getCategoryList", catReq.url.encodedPath)
+        assertFalse(catReq.url.queryParameter("tempsuid").isNullOrBlank())
+
+        // Malformed JSON on submit becomes PublishUnconfirmed
+        server.enqueue(MockResponse(code = 200, body = "not-json"))
+        val unconfirmed = runCatching {
+            mockService().submitReply(AdventureReviewReplyDraft(1, 1, "好"))
+        }.exceptionOrNull()
+        assertTrue(unconfirmed is AdventureReviewException.PublishUnconfirmed)
+
+        // Direct Int data is accepted
+        enqueueSuccess("9005")
+        val directId = mockService().submitReply(AdventureReviewReplyDraft(1, 1, "好"))
+        assertEquals(9005, directId)
+    }
+
+    @Test
+    fun submitReportSupportsStringAndIntCommentIds() = runTest {
+        enqueueSuccess("null")
+        enqueueSuccess("null")
+        val service = mockService()
+        service.submitReport(AdventureReviewReportDraft(commentId = 101, categoryId = 3, note = "spoiler", unfollowsAuthor = true))
+        service.submitReport(AdventureReviewReportDraft(commentId = "202", categoryId = 4, shieldsAuthor = true, hasAuthor = true))
+
+        val req1 = decodeFormPairs(server.takeRequest().body?.utf8().orEmpty()).toMap()
+        assertEquals("101", req1["comment_id"])
+        assertEquals("3", req1["category_id"])
+        assertEquals("1", req1["is_cancel_follow"])
+
+        val req2 = decodeFormPairs(server.takeRequest().body?.utf8().orEmpty()).toMap()
+        assertEquals("202", req2["comment_id"])
+        assertEquals("4", req2["category_id"])
+        assertEquals("1", req2["is_shield"])
+    }
+
+    @Test
+    fun uploadImageSendsTempsuidOnCosTokenRequest() = runTest {
+        val requests = mutableListOf<RisingStonesHttpRequest>()
+        val transport = object : RisingStonesHttpClient {
+            override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                requests += request
+                return if (request.method == RisingStonesHttpMethod.Get) {
+                    RisingStonesHttpResponse(
+                        statusCode = 200,
+                        headers = emptyMap(),
+                        body = """
+                            {"code":10000,"data":{
+                              "credentials":{"tmpSecretId":"AKID","tmpSecretKey":"SECRET","sessionToken":"TOKEN"},
+                              "startTime":1700000000,"expiredTime":1700001800,
+                              "keyDir":"adventure/20261226/test"
+                            }}
+                        """.trimIndent().encodeToByteArray(),
+                    )
+                } else {
+                    RisingStonesHttpResponse(200, emptyMap(), ByteArray(0))
+                }
+            }
+        }
+        val service = AdventureReviewApiService(
+            client = RisingStonesPublicApiClient(transport, listOf("https://example.test/")),
+            sessionProvider = TestSessionProvider(),
+        )
+        service.uploadImage(AdventureReviewImageUpload(byteArrayOf(1, 2, 3), "image/png"))
+        val tokenUrl = requests.first().url.toHttpUrl()
+        assertFalse(tokenUrl.queryParameter("tempsuid").isNullOrBlank())
+    }
+
+    @Test
+    fun accountReadOnlySessionCannotPerformAuthenticatedWrites() = runTest {
+        val requests = mutableListOf<RisingStonesHttpRequest>()
+        val client = RisingStonesPublicApiClient(
+            transport = object : RisingStonesHttpClient {
+                override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                    requests += request
+                    return RisingStonesHttpResponse(200, emptyMap(), """{"code":10000,"data":1}""".encodeToByteArray())
+                }
+            },
+            baseUrls = listOf("https://example.test/"),
+        )
+        val readOnlyProvider = object : RisingStonesSessionProvider {
+            override val capabilities = setOf(RisingStonesCapability.AccountRead)
+            override suspend fun currentAuthorizer() = RisingStonesRequestAuthorizer { _, sink ->
+                sink.set("cookie", "ff14risingstones=readonly")
+            }
+        }
+        val service = AdventureReviewApiService(client, readOnlyProvider)
+
+        assertFalse(service.canPerformAuthenticatedWrites)
+        val publishErr = runCatching {
+            service.publishReview(AdventureReviewPublishDraft(1, AdventureReviewScore.of(8)!!, "<p>Hi</p>"))
+        }.exceptionOrNull()
+        val replyErr = runCatching {
+            service.submitReply(AdventureReviewReplyDraft(1, 1, "<p>Hi</p>"))
+        }.exceptionOrNull()
+        val likeErr = runCatching { service.toggleLike(1) }.exceptionOrNull()
+        val deleteErr = runCatching { service.deleteComment(1) }.exceptionOrNull()
+        val reportErr = runCatching {
+            service.submitReport(AdventureReviewReportDraft(commentId = 1, categoryId = 1))
+        }.exceptionOrNull()
+
+        assertTrue(publishErr is AdventureReviewException.AuthenticationRequired)
+        assertTrue(replyErr is AdventureReviewException.AuthenticationRequired)
+        assertTrue(likeErr is AdventureReviewException.AuthenticationRequired)
+        assertTrue(deleteErr is AdventureReviewException.AuthenticationRequired)
+        assertTrue(reportErr is AdventureReviewException.AuthenticationRequired)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun explicitForumWriteAttemptSucceedsAndFailedWriteRevalidatesWithoutReplay() = runTest {
+        var eligible = true
+        var completeResult = true
+        var beginCount = 0
+        var completeCount = 0
+        var closeCount = 0
+        var refreshCount = 0
+        val provider = object : RisingStonesSessionProvider, RisingStonesExplicitCapabilityProvider {
+            override val capabilities = setOf(RisingStonesCapability.AccountRead)
+            override suspend fun currentAuthorizer(): RisingStonesRequestAuthorizer? = null
+            override suspend fun refreshAuthorizer(): RisingStonesRequestAuthorizer? {
+                refreshCount += 1
+                return null
+            }
+
+            override fun canAttemptCapability(capability: RisingStonesCapability): Boolean =
+                eligible && capability == RisingStonesCapability.ForumWrite
+
+            override suspend fun beginCapabilityAttempt(
+                context: RisingStonesRequestContext,
+            ): RisingStonesCapabilityAttempt? {
+                if (!canAttemptCapability(context.capability ?: return null)) return null
+                beginCount += 1
+                return object : RisingStonesCapabilityAttempt {
+                    override val authorizer = RisingStonesRequestAuthorizer { _, sink ->
+                        sink.set("cookie", "ff14risingstones=explicit-write")
+                    }
+
+                    override suspend fun complete(): Boolean {
+                        completeCount += 1
+                        return completeResult
+                    }
+
+                    override fun close() {
+                        closeCount += 1
+                    }
+                }
+            }
+        }
+
+        val client = RisingStonesPublicApiClient(
+            transport = OkHttpRisingStonesHttpClient(OkHttpClient()),
+            baseUrls = listOf(server.url("/").toString()),
+        )
+        val service = AdventureReviewApiService(client, provider)
+        assertTrue(service.canPerformAuthenticatedWrites)
+
+        enqueueSuccess("1")
+        assertEquals(1, service.toggleLike(99).value)
+        assertEquals(1, beginCount)
+        assertEquals(1, completeCount)
+        assertEquals(1, closeCount)
+        assertEquals("ff14risingstones=explicit-write", server.takeRequest().headers["cookie"])
+
+        // Failed write with auth error triggers non-replaying revalidation.
+        server.enqueue(MockResponse(code = 401, body = """{"code":401,"msg":"未登录"}"""))
+        val authError = runCatching { service.deleteComment(99) }.exceptionOrNull()
+        assertTrue(authError is AdventureReviewException.AuthenticationRequired)
+        assertEquals(2, beginCount)
+        assertEquals(1, completeCount)
+        assertEquals(2, closeCount)
+        assertEquals(1, refreshCount)
+        assertEquals(2, server.requestCount)
+        server.takeRequest()
+
+        // complete() == false rejects completion and closes attempt.
+        completeResult = false
+        enqueueSuccess("""{"id":555}""")
+        val incompleteError = runCatching {
+            service.submitReply(AdventureReviewReplyDraft(1, 1, "<p>Hi</p>"))
+        }.exceptionOrNull()
+        assertTrue(incompleteError is AdventureReviewException.AuthenticationRequired)
+        assertEquals(3, beginCount)
+        assertEquals(2, completeCount)
+        assertEquals(3, closeCount)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun uploadImageDelegatesToSharedUploaderAndRetriesOnceOnCos403() = runTest {
+        var tokenCalls = 0
+        var putCalls = 0
+        val transport = object : RisingStonesHttpClient {
+            override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                if (request.method == RisingStonesHttpMethod.Get) {
+                    tokenCalls += 1
+                    assertEquals("adventure", request.url.toHttpUrl().queryParameter("channel"))
+                    return RisingStonesHttpResponse(
+                        statusCode = 200,
+                        headers = emptyMap(),
+                        body = """
+                            {"code":10000,"data":{
+                              "credentials":{"tmpSecretId":"AKID","tmpSecretKey":"SECRET","sessionToken":"TOKEN-$tokenCalls"},
+                              "startTime":1700000000,"expiredTime":9999999999,
+                              "keyDir":"adventure/20261226/test"
+                            }}
+                        """.trimIndent().encodeToByteArray(),
+                    )
+                }
+                putCalls += 1
+                if (putCalls == 1) {
+                    throw RisingStonesHttpException.ServerResponse(403, "Forbidden".encodeToByteArray())
+                }
+                assertEquals("TOKEN-2", request.headers["x-cos-security-token"])
+                return RisingStonesHttpResponse(200, emptyMap(), ByteArray(0))
+            }
+        }
+        val service = AdventureReviewApiService(
+            client = RisingStonesPublicApiClient(transport, listOf("https://example.test/")),
+            sessionProvider = TestSessionProvider(),
+        )
+
+        val url = service.uploadImage(AdventureReviewImageUpload(byteArrayOf(1, 2, 3), "image/png"))
+        assertTrue(url.startsWith("https://ff14risingstones.gcloud.com.cn/adventure/20261226/test/"))
+        assertTrue(url.endsWith(".png"))
+        assertEquals(2, tokenCalls)
+        assertEquals(2, putCalls)
     }
 
     private fun decodeFormPairs(body: String): List<Pair<String, String>> =

@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentAuthorService
 import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentActionEligibilityService
+import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentProfileAndInteractionService
 import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentAuthorPage
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayReviewAuthorPage
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlaySubcommentAuthorPage
@@ -110,7 +111,7 @@ enum class RecruitmentNotice { ResponseSubmitted }
 enum class RecruitmentInteractionError { Unavailable, AuthenticationRequired, InvalidInput, Failed }
 
 /** Transient interaction state retained by the ViewModel, never persisted to storage. */
-data class RecruitmentInteractionState(
+data class RecruitmentInteractionState @JvmOverloads constructor(
     val isCurrentUserAuthor: Boolean? = null,
     val isResponseComposerOpen: Boolean = false,
     val contactDraft: String = "",
@@ -124,7 +125,100 @@ data class RecruitmentInteractionState(
     val hasMoreSubcommentIds: Set<String> = emptySet(),
     val subcommentErrors: Map<String, RecruitmentInteractionError> = emptyMap(),
     val subcommentErrorIsPaginationIds: Set<String> = emptySet(),
-)
+    val isTogglingStar: Boolean = false,
+) {
+    @Suppress("UNUSED_PARAMETER")
+    constructor(
+        isCurrentUserAuthor: Boolean?,
+        isResponseComposerOpen: Boolean,
+        contactDraft: String,
+        responseSuccessRevision: Long,
+        hasRefreshedResponseContact: Boolean,
+        responseError: RecruitmentInteractionError?,
+        interactionError: RecruitmentInteractionError?,
+        selectedReviewId: String?,
+        reviewsErrorIsPagination: Boolean,
+        subcommentPages: Map<String, Int>,
+        hasMoreSubcommentIds: Set<String>,
+        subcommentErrors: Map<String, RecruitmentInteractionError>,
+        subcommentErrorIsPaginationIds: Set<String>,
+        mask: Int,
+        marker: kotlin.jvm.internal.DefaultConstructorMarker?,
+    ) : this(
+        isCurrentUserAuthor = if (mask and (1 shl 0) != 0) null else isCurrentUserAuthor,
+        isResponseComposerOpen = if (mask and (1 shl 1) != 0) false else isResponseComposerOpen,
+        contactDraft = if (mask and (1 shl 2) != 0) "" else contactDraft,
+        responseSuccessRevision = if (mask and (1 shl 3) != 0) 0L else responseSuccessRevision,
+        hasRefreshedResponseContact = if (mask and (1 shl 4) != 0) false else hasRefreshedResponseContact,
+        responseError = if (mask and (1 shl 5) != 0) null else responseError,
+        interactionError = if (mask and (1 shl 6) != 0) null else interactionError,
+        selectedReviewId = if (mask and (1 shl 7) != 0) null else selectedReviewId,
+        reviewsErrorIsPagination = if (mask and (1 shl 8) != 0) false else reviewsErrorIsPagination,
+        subcommentPages = if (mask and (1 shl 9) != 0) emptyMap() else subcommentPages,
+        hasMoreSubcommentIds = if (mask and (1 shl 10) != 0) emptySet() else hasMoreSubcommentIds,
+        subcommentErrors = if (mask and (1 shl 11) != 0) emptyMap() else subcommentErrors,
+        subcommentErrorIsPaginationIds = if (mask and (1 shl 12) != 0) emptySet() else subcommentErrorIsPaginationIds,
+        isTogglingStar = false,
+    )
+
+    fun copy(
+        isCurrentUserAuthor: Boolean?,
+        isResponseComposerOpen: Boolean,
+        contactDraft: String,
+        responseSuccessRevision: Long,
+        hasRefreshedResponseContact: Boolean,
+        responseError: RecruitmentInteractionError?,
+        interactionError: RecruitmentInteractionError?,
+        selectedReviewId: String?,
+        reviewsErrorIsPagination: Boolean,
+        subcommentPages: Map<String, Int>,
+        hasMoreSubcommentIds: Set<String>,
+        subcommentErrors: Map<String, RecruitmentInteractionError>,
+        subcommentErrorIsPaginationIds: Set<String>,
+    ): RecruitmentInteractionState = RecruitmentInteractionState(
+        isCurrentUserAuthor, isResponseComposerOpen, contactDraft, responseSuccessRevision,
+        hasRefreshedResponseContact, responseError, interactionError, selectedReviewId,
+        reviewsErrorIsPagination, subcommentPages, hasMoreSubcommentIds, subcommentErrors,
+        subcommentErrorIsPaginationIds, isTogglingStar,
+    )
+
+    companion object {
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: RecruitmentInteractionState,
+            isCurrentUserAuthor: Boolean?,
+            isResponseComposerOpen: Boolean,
+            contactDraft: String?,
+            responseSuccessRevision: Long,
+            hasRefreshedResponseContact: Boolean,
+            responseError: RecruitmentInteractionError?,
+            interactionError: RecruitmentInteractionError?,
+            selectedReviewId: String?,
+            reviewsErrorIsPagination: Boolean,
+            subcommentPages: Map<String, Int>?,
+            hasMoreSubcommentIds: Set<String>?,
+            subcommentErrors: Map<String, RecruitmentInteractionError>?,
+            subcommentErrorIsPaginationIds: Set<String>?,
+            mask: Int,
+            marker: Any?,
+        ): RecruitmentInteractionState = source.copy(
+            isCurrentUserAuthor = if (mask and (1 shl 0) != 0) source.isCurrentUserAuthor else isCurrentUserAuthor,
+            isResponseComposerOpen = if (mask and (1 shl 1) != 0) source.isResponseComposerOpen else isResponseComposerOpen,
+            contactDraft = if (mask and (1 shl 2) != 0) source.contactDraft else requireNotNull(contactDraft),
+            responseSuccessRevision = if (mask and (1 shl 3) != 0) source.responseSuccessRevision else responseSuccessRevision,
+            hasRefreshedResponseContact = if (mask and (1 shl 4) != 0) source.hasRefreshedResponseContact else hasRefreshedResponseContact,
+            responseError = if (mask and (1 shl 5) != 0) source.responseError else responseError,
+            interactionError = if (mask and (1 shl 6) != 0) source.interactionError else interactionError,
+            selectedReviewId = if (mask and (1 shl 7) != 0) source.selectedReviewId else selectedReviewId,
+            reviewsErrorIsPagination = if (mask and (1 shl 8) != 0) source.reviewsErrorIsPagination else reviewsErrorIsPagination,
+            subcommentPages = if (mask and (1 shl 9) != 0) source.subcommentPages else requireNotNull(subcommentPages),
+            hasMoreSubcommentIds = if (mask and (1 shl 10) != 0) source.hasMoreSubcommentIds else requireNotNull(hasMoreSubcommentIds),
+            subcommentErrors = if (mask and (1 shl 11) != 0) source.subcommentErrors else requireNotNull(subcommentErrors),
+            subcommentErrorIsPaginationIds = if (mask and (1 shl 12) != 0) source.subcommentErrorIsPaginationIds else requireNotNull(subcommentErrorIsPaginationIds),
+        )
+    }
+}
 
 data class RecruitmentBrowsingState(
     val dutyQuery: DutyRecruitmentBrowseQuery = DutyRecruitmentBrowseQuery(),
@@ -145,6 +239,7 @@ class DutyRecruitmentViewModel(
     private val mutableBrowsingState = MutableStateFlow(RecruitmentBrowsingState())
     val browsingState: StateFlow<RecruitmentBrowsingState> = mutableBrowsingState.asStateFlow()
     val canBrowseExtended: Boolean get() = !cleared && service is RecruitmentBrowsingService
+    val supportsGuildAndOtherRespond: Boolean get() = !cleared && service is RecruitmentProfileAndInteractionService
     val canRespond: Boolean get() = canInteract && validResponseTarget()
     private var cleared = false
     private var authorizationRevoked = false
@@ -386,11 +481,15 @@ class DutyRecruitmentViewModel(
                 mutableAuthorState.update { it.copy(selectedAuthorUuid = authorDetail?.authorUuid?.takeIf(String::isNotBlank)) }
                 mutableInteractionState.update { it.copy(isCurrentUserAuthor = rich?.isCurrentUserAuthor?.takeUnless { authorizationRevoked }) }
                 val fetchedContact = result.summary.beginner?.recruiterContactInfo
+                    ?: result.summary.guild?.recruiterContactInfo
+                    ?: result.summary.other?.recruiterContactInfo
                 val acknowledged = if (target in respondedTargets) result.markResponded(
                     if (refreshesResponseContact) fetchedContact else respondedTargets[target] ?: fetchedContact,
                 ) else result
                 val detail = if (authorizationRevoked) acknowledged.copy(summary = acknowledged.summary.copy(
                     beginner = acknowledged.summary.beginner?.copy(isResponded = false, recruiterContactInfo = null),
+                    guild = acknowledged.summary.guild?.copy(isResponded = false, recruiterContactInfo = null),
+                    other = acknowledged.summary.other?.copy(isResponded = false, recruiterContactInfo = null),
                 )) else acknowledged
                 mutableState.update { it.copy(communityDetail = detail, dutyDetail = null,
                     responseContactInfo = if (refreshesResponseContact) fetchedContact?.takeIf(String::isNotBlank) else it.responseContactInfo) }
@@ -467,6 +566,10 @@ class DutyRecruitmentViewModel(
             val returned = when (requested.board) {
                 RecruitmentBoardKind.Duty -> service.respondToDutyRecruitment(id, normalized)
                 RecruitmentBoardKind.Beginner -> service.respondToBeginnerRecruitment(id, normalized)
+                RecruitmentBoardKind.Guild -> (service as? RecruitmentProfileAndInteractionService)
+                    ?.respondToGuildRecruitment(id, normalized) ?: return@launchRequest
+                RecruitmentBoardKind.Other -> (service as? RecruitmentProfileAndInteractionService)
+                    ?.respondToOtherRecruitment(id, normalized) ?: return@launchRequest
                 else -> return@launchRequest
             }
             if (!request.accept()) return@launchRequest
@@ -476,7 +579,11 @@ class DutyRecruitmentViewModel(
                 it.copy(responseContactInfo = returned, dutyDetail = it.dutyDetail?.copy(isResponded = true),
                     communityDetail = it.communityDetail?.markResponded(returned),
                     communityItems = it.communityItems.map { summary ->
-                        if (summary.id == id) summary.copy(beginner = summary.beginner?.copy(isResponded = true, recruiterContactInfo = returned))
+                        if (summary.id == id) summary.copy(
+                            beginner = summary.beginner?.copy(isResponded = true, recruiterContactInfo = returned),
+                            guild = summary.guild?.copy(isResponded = true, recruiterContactInfo = returned),
+                            other = summary.other?.copy(isResponded = true, recruiterContactInfo = returned),
+                        )
                         else summary
                     }, responseError = null, notice = RecruitmentNotice.ResponseSubmitted)
             }
@@ -486,6 +593,35 @@ class DutyRecruitmentViewModel(
             }
             // The compatibility callback cannot turn an acknowledged write into a failed submission.
             try { onSuccess() } catch (error: CancellationException) { throw error } catch (_: Throwable) { }
+        }
+    }
+
+    fun toggleRolePlayStar() {
+        val profileService = service as? RecruitmentProfileAndInteractionService ?: return
+        if (interactionState.value.isTogglingStar || !requireWrite()) return
+        if (!isRolePlayDetail()) {
+            setInteractionError(RecruitmentInteractionError.InvalidInput)
+            return
+        }
+        val id = requireNotNull(state.value.selectedId)
+        mutableInteractionState.update { it.copy(isTogglingStar = true, interactionError = null) }
+        mutableState.update { it.copy(interactionError = null, error = null) }
+        launchRequest("star:$id", onFailure = ::setInteractionError, onFinish = {
+            mutableInteractionState.update { it.copy(isTogglingStar = false) }
+        }) { request ->
+            if (!checkPendingWrite()) return@launchRequest
+            val starred = profileService.toggleRolePlayStar(id)
+            if (!request.accept() || !checkPendingWrite()) return@launchRequest
+            mutableState.update { current ->
+                current.copy(
+                    communityDetail = current.communityDetail?.let { detail ->
+                        detail.copy(summary = detail.summary.copy(rolePlay = detail.summary.rolePlay?.copy(isStarred = starred)))
+                    },
+                    communityItems = current.communityItems.map { summary ->
+                        if (summary.id == id) summary.copy(rolePlay = summary.rolePlay?.copy(isStarred = starred)) else summary
+                    },
+                )
+            }
         }
     }
 
@@ -715,7 +851,11 @@ class DutyRecruitmentViewModel(
         mutableState.update {
             it.copy(selectedId = selected,
                 communityItems = if (it.board == RecruitmentBoardKind.Guild) emptyList() else it.communityItems.map { summary ->
-                    summary.copy(beginner = summary.beginner?.copy(isResponded = false, recruiterContactInfo = null))
+                    summary.copy(
+                        beginner = summary.beginner?.copy(isResponded = false, recruiterContactInfo = null),
+                        other = summary.other?.copy(isResponded = false, recruiterContactInfo = null),
+                        rolePlay = summary.rolePlay?.copy(isStarred = null),
+                    )
                 },
                 filterCatalog = if (it.board == RecruitmentBoardKind.Guild) CommunityRecruitmentFilterCatalog() else it.filterCatalog,
                 hasMore = if (it.board == RecruitmentBoardKind.Guild) false else it.hasMore,
@@ -740,6 +880,12 @@ class DutyRecruitmentViewModel(
             RecruitmentBoardKind.Duty -> current.dutyDetail?.let { it.summary.id == id && !it.isResponded } == true
             RecruitmentBoardKind.Beginner -> current.communityDetail?.let {
                 it.summary.id == id && it.summary.kind == CommunityRecruitmentKind.Beginner && it.summary.beginner?.isResponded == false
+            } == true
+            RecruitmentBoardKind.Guild -> supportsGuildAndOtherRespond && current.communityDetail?.let {
+                it.summary.id == id && it.summary.kind == CommunityRecruitmentKind.Guild && it.summary.guild?.isResponded == false
+            } == true
+            RecruitmentBoardKind.Other -> supportsGuildAndOtherRespond && current.communityDetail?.let {
+                it.summary.id == id && it.summary.kind == CommunityRecruitmentKind.Other && it.summary.other?.isResponded == false
             } == true
             else -> false
         }
@@ -783,7 +929,11 @@ class DutyRecruitmentViewModel(
     }
 
     private fun CommunityRecruitmentDetail.markResponded(contact: String?): CommunityRecruitmentDetail = copy(
-        summary = summary.copy(beginner = summary.beginner?.copy(isResponded = true, recruiterContactInfo = contact)),
+        summary = summary.copy(
+            beginner = summary.beginner?.copy(isResponded = true, recruiterContactInfo = contact),
+            guild = summary.guild?.copy(isResponded = true, recruiterContactInfo = contact),
+            other = summary.other?.copy(isResponded = true, recruiterContactInfo = contact),
+        ),
     )
 
     private suspend fun readSubcommentsWithAuthors(rootId: String, page: Int, limit: Int): RolePlaySubcommentAuthorPage =

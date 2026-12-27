@@ -106,6 +106,33 @@ class AccountResponseCodeTest {
         }
     }
 
+    @Test
+    fun nonAuth1xxxxCodesNeverTriggerAuthorizerRefreshWhileKeywordsAndHttp401Do() = runBlocking {
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val transport = ResponseCodeAccountTransport {
+                """{"code":$code,"msg":"操作太快，请稍后再试","data":[]}"""
+            }
+            val session = ResponseCodeAccountSession()
+            val failure = assertThrows(RisingStonesAccountException.Business::class.java) {
+                runBlocking { service(transport, session).fetchDashboard() }
+            }
+            assertEquals(code, failure.code)
+            assertEquals(1, transport.requests.size)
+            assertEquals(0, session.refreshes)
+        }
+
+        // Auth keyword triggers one refresh on read.
+        val keywordTransport = ResponseCodeAccountTransport {
+            """{"code":10403,"msg":"请先登录","data":[]}"""
+        }
+        val keywordSession = ResponseCodeAccountSession()
+        assertThrows(RisingStonesAccountException.Business::class.java) {
+            runBlocking { service(keywordTransport, keywordSession).fetchDashboard() }
+        }
+        assertEquals(2, keywordTransport.requests.size)
+        assertEquals(1, keywordSession.refreshes)
+    }
+
     private fun service(transport: RisingStonesHttpClient, session: RisingStonesSessionProvider) =
         RisingStonesAccountApiService(
             RisingStonesPublicApiClient(transport, listOf("https://rising.test")),

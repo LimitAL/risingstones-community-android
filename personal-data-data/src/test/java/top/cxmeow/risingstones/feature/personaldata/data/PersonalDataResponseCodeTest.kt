@@ -17,47 +17,53 @@ import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 
 class PersonalDataResponseCodeTest {
     @Test
-    fun acceptedRootReadsWinOverAuthenticationMessagesWithoutRefresh() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = ResponseCodePersonalDataTransport { request ->
-                val data = when (request.url.toHttpUrl().pathSegments.last()) {
-                    "getCharacterBindInfo" -> """{"character_name":"Fixture Hero","area_name":"Fixture Area"}"""
-                    "dataOpenStatus" -> """{"pvp":"1","fishing":"0"}"""
-                    else -> error("Unexpected endpoint")
-                }
-                """{"code":$code,"msg":"未登录","data":$data}"""
+    fun accepted10000WinsOverAuthenticationMessagesWhile10002IsRejectedWithoutRefresh() = runBlocking {
+        val transport = ResponseCodePersonalDataTransport { request ->
+            val data = when (request.url.toHttpUrl().pathSegments.last()) {
+                "getCharacterBindInfo" -> """{"character_name":"Fixture Hero","area_name":"Fixture Area"}"""
+                "dataOpenStatus" -> """{"pvp":"1","fishing":"0","mkd":"2"}"""
+                else -> error("Unexpected endpoint")
             }
-            val session = ResponseCodePersonalDataSession()
-            val service = service(transport, session)
-
-            assertEquals("Fixture Hero", service.fetchIdentity().characterName)
-            val availability = service.fetchAvailability()
-
-            assertEquals(true, availability.hasData(PersonalDataBoard.Frontline))
-            assertEquals(false, availability.hasData(PersonalDataBoard.Fishing))
-            assertEquals(2, transport.requests.size)
-            assertEquals(0, session.refreshes)
+            """{"code":10000,"msg":"未登录","data":$data}"""
         }
+        val session = ResponseCodePersonalDataSession()
+        val service = service(transport, session)
+
+        assertEquals("Fixture Hero", service.fetchIdentity().characterName)
+        val availability = service.fetchAvailability()
+
+        assertEquals(true, availability.hasData(PersonalDataBoard.Frontline))
+        assertEquals(false, availability.hasData(PersonalDataBoard.Fishing))
+        assertEquals(2, transport.requests.size)
+        assertEquals(0, session.refreshes)
+
+        val rejectedTransport = ResponseCodePersonalDataTransport { """{"code":10002,"msg":"未登录","data":{}}""" }
+        val rejectedSession = ResponseCodePersonalDataSession()
+        val rejectedService = service(rejectedTransport, rejectedSession)
+        val error = assertThrows(PersonalDataException.Business::class.java) {
+            runBlocking { rejectedService.fetchIdentity() }
+        }
+        assertEquals(10002, error.code)
+        assertEquals(1, rejectedTransport.requests.size)
+        assertEquals(0, rejectedSession.refreshes)
     }
 
     @Test
-    fun acceptedRootReadCodesStillRequireObjectPayloads() {
-        for (code in listOf(10000, 10002)) {
-            for (data in listOf("", ",\"data\":null", ",\"data\":[]")) {
-                val transport = ResponseCodePersonalDataTransport { """{"code":$code,"msg":"未登录"$data}""" }
-                val session = ResponseCodePersonalDataSession()
-                val service = service(transport, session)
+    fun accepted10000StillRequiresObjectPayloads() {
+        for (data in listOf("", ",\"data\":null", ",\"data\":[]")) {
+            val transport = ResponseCodePersonalDataTransport { """{"code":10000,"msg":"未登录"$data}""" }
+            val session = ResponseCodePersonalDataSession()
+            val service = service(transport, session)
 
-                assertThrows(PersonalDataException.MissingPayload::class.java) {
-                    runBlocking { service.fetchIdentity() }
-                }
-                assertThrows(PersonalDataException.MissingPayload::class.java) {
-                    runBlocking { service.fetchAvailability() }
-                }
-
-                assertEquals(2, transport.requests.size)
-                assertEquals(0, session.refreshes)
+            assertThrows(PersonalDataException.MissingPayload::class.java) {
+                runBlocking { service.fetchIdentity() }
             }
+            assertThrows(PersonalDataException.MissingPayload::class.java) {
+                runBlocking { service.fetchAvailability() }
+            }
+
+            assertEquals(2, transport.requests.size)
+            assertEquals(0, session.refreshes)
         }
     }
 

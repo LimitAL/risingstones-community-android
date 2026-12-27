@@ -33,8 +33,17 @@ class DynamicApiServiceTest {
         assertEquals("cursor-next", page.pageTime)
         assertNull(page.items[0].reference)
         assertEquals(DynamicOrigin.Glamour, page.items[1].reference?.origin)
-        assertEquals(listOf("https://ff14risingstones.gcloud.com.cn/dynamic/sample.png"), page.items[0].imageUrls)
+        assertEquals(
+            listOf(
+                "https://ff14risingstones.gcloud.com.cn/dynamic/sample.png",
+                "http://untrusted.test/image.png",
+                "https://untrusted.test/image.png",
+            ),
+            page.items[0].imageUrls,
+        )
+        assertEquals("https://fu5.web.sdo.com/avatar.png", page.items[0].author.avatarUrl)
         assertEquals("cursor-before", transport.requests.single().url.toHttpUrl().queryParameter("pageTime"))
+        assertFalse(transport.requests.single().url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
         assertEquals(RisingStonesHttpMethod.Get, transport.requests.single().method)
         assertEquals("fixture", transport.requests.single().headers["X-Test-Authorization"])
     }
@@ -49,49 +58,60 @@ class DynamicApiServiceTest {
     }
 
     @Test
-    fun authFailureRefreshesOnceAndNeverLeaksResponseText() = runTest {
-        for (code in listOf(10001, 10403, 10105)) {
-            val transport = Transport().apply { body = """{"code":$code,"msg":"private response"}""" }
+    fun authFailureRefreshesOnceAndNumericCodesAloneStayBusinessErrors() = runTest {
+        for (body in listOf(
+            """{"code":401,"msg":"private response"}""",
+            """{"code":10003,"msg":"未登录 private response"}""",
+            """{"code":10105,"msg":"private response"}""",
+        )) {
+            val transport = Transport().apply { this.body = body }
             val provider = Provider()
             try { service(transport, provider).fetchFeed(DynamicListQuery()); fail() }
             catch (error: DynamicException.AuthenticationRequired) { assertFalse(error.toString().contains("private")) }
             assertEquals(1, provider.refreshes)
             assertEquals(2, transport.requests.size)
         }
-    }
-
-    @Test
-    fun acceptedCodesReadAllEndpointsWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
-        for (code in listOf(10000, 10002)) {
-            val transport = Transport().apply {
-                body = """{"code":$code,"msg":"未登录","data":{"rows":[$Original]}}"""
-            }
+        for (code in listOf(10001, 10002, 10003, 10004, 10005, 10403)) {
+            val transport = Transport().apply { body = """{"code":$code,"msg":"private response"}""" }
             val provider = Provider()
-            val service = service(transport, provider)
-            assertEquals(1, service.fetchFeed(DynamicListQuery()).items.single().id)
-            transport.body = """{"code":$code,"msg":"未登录","data":$Original}"""
-            assertEquals(1, service.fetchDetail(1).id)
-            transport.body = """{"code":$code,"msg":"未登录","data":{"rows":[{"id":3,"mask_content":"Fixture"}]}}"""
-            assertEquals(3, service.fetchComments(1, DynamicListQuery()).items.single().id)
-            assertEquals(3, service.fetchReplies(3, DynamicListQuery()).items.single().id)
-            assertEquals(listOf("getFollowDynamicList", "dynamicDetail", "dynamicCommentDetail", "dynamicSubCommentDetail"),
-                transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
-            assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
+            try { service(transport, provider).fetchFeed(DynamicListQuery()); fail() }
+            catch (error: DynamicException.Business) { assertEquals(code, error.code) }
             assertEquals(0, provider.refreshes)
+            assertEquals(1, transport.requests.size)
         }
     }
 
     @Test
-    fun alternateAcceptedCodeKeepsEmptyAndMissingFeedPayloadsDistinct() = runTest {
-        val transport = Transport().apply { body = """{"code":10002,"data":{"rows":[],"count":0}}""" }
+    fun strictSuccessReadsAllEndpointsWithoutRefreshingOnAuthenticationLookingMessages() = runTest {
+        val transport = Transport().apply {
+            body = """{"code":10000,"msg":"未登录","data":{"rows":[$Original]}}"""
+        }
+        val provider = Provider()
+        val service = service(transport, provider)
+        assertEquals(1, service.fetchFeed(DynamicListQuery()).items.single().id)
+        transport.body = """{"code":10000,"msg":"未登录","data":$Original}"""
+        assertEquals(1, service.fetchDetail(1).id)
+        transport.body = """{"code":10000,"msg":"未登录","data":{"rows":[{"id":3,"mask_content":"Fixture"}]}}"""
+        assertEquals(3, service.fetchComments(1, DynamicListQuery()).items.single().id)
+        assertEquals(3, service.fetchReplies(3, DynamicListQuery()).items.single().id)
+        assertEquals(listOf("getFollowDynamicList", "dynamicDetail", "dynamicCommentDetail", "dynamicSubCommentDetail"),
+            transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
+        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
+        assertTrue(transport.requests.all { !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() })
+        assertEquals(0, provider.refreshes)
+    }
+
+    @Test
+    fun strictSuccessKeepsEmptyAndMissingFeedPayloadsDistinct() = runTest {
+        val transport = Transport().apply { body = """{"code":10000,"data":{"rows":[],"count":0}}""" }
         val provider = Provider()
         val service = service(transport, provider)
         val empty = service.fetchFeed(DynamicListQuery())
         assertTrue(empty.items.isEmpty())
         assertFalse(empty.hasMore)
         for (body in listOf(
-            """{"code":10002}""", """{"code":10002,"data":null}""",
-            """{"code":10002,"data":{}}""", """{"code":10002,"data":{"rows":[{}]}}""",
+            """{"code":10000}""", """{"code":10000,"data":null}""",
+            """{"code":10000,"data":{}}""", """{"code":10000,"data":{"rows":[{}]}}""",
         )) {
             transport.body = body
             val previous = transport.requests.size
@@ -102,19 +122,20 @@ class DynamicApiServiceTest {
     }
 
     @Test
-    fun alternateAcceptedProbeCodeNeedsFeedRowsAndPreservesOtherCapabilities() = runTest {
+    fun strictProbeNeedsFeedRowsAndPreservesOtherCapabilities() = runTest {
         val transport = Transport().apply {
-            body = """{"code":10002,"msg":"未登录","data":{"rows":[],"count":0}}"""
+            body = """{"code":10000,"msg":"未登录","data":{"rows":[],"count":0}}"""
         }
-        val base = RisingStonesSessionValidator { RisingStonesSessionValidation(null, 10002,
+        val base = RisingStonesSessionValidator { RisingStonesSessionValidation(null, 10000,
             setOf(RisingStonesCapability.AccountRead, RisingStonesCapability.DynamicRead)) }
         val validator = RisingStonesDynamicSessionValidator(base, client(transport))
         val validated = validator.validateSession(Authorizer)
-        assertEquals(10002, validated.code)
+        assertEquals(10000, validated.code)
         assertEquals(setOf(RisingStonesCapability.AccountRead, RisingStonesCapability.DynamicRead), validated.capabilities)
         for (body in listOf(
-            """{"code":10002}""", """{"code":10002,"data":null}""",
-            """{"code":10002,"data":{}}""", """{"code":10002,"data":{"rows":null}}""",
+            """{"code":10000}""", """{"code":10000,"data":null}""",
+            """{"code":10000,"data":{}}""", """{"code":10000,"data":{"rows":null}}""",
+            """{"code":10002,"data":{"rows":[]}}""",
             """{"code":10403,"data":{"rows":[]}}""",
         )) {
             transport.body = body
@@ -146,6 +167,10 @@ class DynamicApiServiceTest {
         val comments = service(transport).fetchComments(1, DynamicListQuery())
         assertEquals(2, comments.items.single().childCount)
         assertEquals("Member", comments.items.single().replyToName)
+        val commentUrl = transport.requests.last().url.toHttpUrl()
+        assertEquals("hottest", commentUrl.queryParameter("order"))
+        assertEquals("0", commentUrl.queryParameter("onlyLandlord"))
+        assertFalse(commentUrl.queryParameter("tempsuid").isNullOrBlank())
         service(transport).fetchReplies(3, DynamicListQuery())
         assertEquals("/api/home/dynamic/dynamicSubCommentDetail", transport.requests.last().url.toHttpUrl().encodedPath)
         assertEquals("3", transport.requests.last().url.toHttpUrl().queryParameter("root_parent"))
@@ -190,7 +215,10 @@ class DynamicApiServiceTest {
             val request = transport.requests.single()
             assertEquals("/api/home/dynamic/like", request.url.toHttpUrl().encodedPath)
             assertEquals(RisingStonesHttpMethod.Post, request.method)
-            assertEquals("id=7", requireNotNull(request.body).decodeToString())
+            assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+            val fields = request.formFields()
+            assertEquals("7", fields.single { it.first == "id" }.second)
+            assertFalse(fields.single { it.first == "tempsuid" }.second.isBlank())
             assertEquals(1, provider.completions)
         }
         val transport = Transport().apply { body = """{"code":10000,"data":0}""" }
@@ -312,15 +340,15 @@ class DynamicApiServiceTest {
     }
 
     @Test
-    fun publishUsesExactFormVisibilityAndImageOrder() = runTest {
+    fun publishUsesExactFormVisibilitySpoilerAndImageOrder() = runTest {
         DynamicVisibility.entries.forEachIndexed { index, visibility ->
-            val acceptedCode = if (index == 1) 10002 else 10000
-            val transport = Transport().apply { body = """{"code":$acceptedCode,"data":null}""" }
+            val transport = Transport().apply { body = """{"code":10000,"data":null}""" }
             val provider = Provider()
             val service = service(transport, provider)
             val scope = service.beginActionScope() as OfficialDynamicActionScope
             val first = uploaded(scope, "https://ff14risingstones.gcloud.com.cn/dynamic/first.png")
             val second = uploaded(scope, "https://ff14risingstones.gcloud.com.cn/dynamic/second.webp")
+            val isSpoiler = index == 1
 
             service.publish(
                 scope,
@@ -329,22 +357,27 @@ class DynamicApiServiceTest {
                     visibility = visibility,
                     mentions = listOf(DynamicCommentMention("member-1", "Member One")),
                     images = listOf(second, first),
+                    isSpoiler = isSpoiler,
                 ),
             )
 
             val request = transport.requests.single()
             assertEquals("/api/home/dynamic/create", request.url.toHttpUrl().encodedPath)
             assertEquals(RisingStonesHttpMethod.Post, request.method)
-            assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+            assertEquals("application/x-www-form-urlencoded; charset=UTF-8", request.contentType)
+            assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+            val fields = request.formFields()
+            assertFalse(fields.single { it.first == "tempsuid" }.second.isBlank())
             assertEquals(
                 listOf(
                     "atInfo[0][uuid]" to "member-1",
                     "atInfo[0][character_name]" to "Member One",
                     "content" to "<p>Hello world</p>",
                     "scope" to (index + 1).toString(),
+                    "is_spoiler" to if (isSpoiler) "1" else "0",
                     "pic_url" to "${second.url},${first.url}",
                 ),
-                request.formFields(),
+                fields.filterNot { it.first == "tempsuid" },
             )
             assertEquals(1, provider.completions)
         }
@@ -352,36 +385,37 @@ class DynamicApiServiceTest {
 
     @Test
     fun relayUsesPostsEndpointDefaultContentAndNoInventedFields() = runTest {
-        for (code in listOf(10000, 10002)) {
-            val transport = Transport().apply { body = """{"code":$code,"data":null}""" }
-            val provider = Provider()
-            val service = service(transport, provider)
-            service.relayPost(
-                service.beginActionScope(),
-                DynamicPostRelayDraft(
-                    postId = 27,
-                    contentHtml = "",
-                    visibility = DynamicVisibility.OnlyMe,
-                    mentions = listOf(DynamicCommentMention("member-2", "Member Two")),
-                ),
-            )
+        val transport = Transport().apply { body = """{"code":10000,"data":null}""" }
+        val provider = Provider()
+        val service = service(transport, provider)
+        service.relayPost(
+            service.beginActionScope(),
+            DynamicPostRelayDraft(
+                postId = 27,
+                contentHtml = "",
+                visibility = DynamicVisibility.OnlyMe,
+                mentions = listOf(DynamicCommentMention("member-2", "Member Two")),
+            ),
+        )
 
-            val request = transport.requests.single()
-            assertEquals("/api/home/posts/relay", request.url.toHttpUrl().encodedPath)
-            assertEquals(RisingStonesHttpMethod.Post, request.method)
-            assertEquals(
-                listOf(
-                    "atInfo[0][uuid]" to "member-2",
-                    "atInfo[0][character_name]" to "Member Two",
-                    "content" to "分享了内容：",
-                    "scope" to "3",
-                    "posts_id" to "27",
-                ),
-                request.formFields(),
-            )
-            assertFalse(request.formFields().any { it.first in setOf("pic_url", "type") })
-            assertEquals(1, provider.completions)
-        }
+        val request = transport.requests.single()
+        assertEquals("/api/home/posts/relay", request.url.toHttpUrl().encodedPath)
+        assertEquals(RisingStonesHttpMethod.Post, request.method)
+        assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        val fields = request.formFields()
+        assertFalse(fields.single { it.first == "tempsuid" }.second.isBlank())
+        assertEquals(
+            listOf(
+                "atInfo[0][uuid]" to "member-2",
+                "atInfo[0][character_name]" to "Member Two",
+                "content" to "分享了内容：",
+                "scope" to "3",
+                "posts_id" to "27",
+            ),
+            fields.filterNot { it.first == "tempsuid" },
+        )
+        assertFalse(fields.any { it.first in setOf("pic_url", "type") })
+        assertEquals(1, provider.completions)
     }
 
     @Test
@@ -395,8 +429,7 @@ class DynamicApiServiceTest {
         )
         origins.forEach { origin ->
             DynamicVisibility.entries.forEachIndexed { visibilityIndex, visibility ->
-                val code = if ((origin.wireValue + visibilityIndex) % 2 == 0) 10000 else 10002
-                val transport = Transport().apply { body = """{"code":$code,"data":null}""" }
+                val transport = Transport().apply { body = """{"code":10000,"data":null}""" }
                 val provider = Provider()
                 val service = service(transport, provider)
 
@@ -408,14 +441,17 @@ class DynamicApiServiceTest {
                 val request = transport.requests.single()
                 assertEquals("/api/home/recruit/relay", request.url.toHttpUrl().encodedPath)
                 assertEquals(RisingStonesHttpMethod.Post, request.method)
-                assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+                assertEquals("application/x-www-form-urlencoded; charset=UTF-8", request.contentType)
+                assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+                val fields = request.formFields()
+                assertFalse(fields.single { it.first == "tempsuid" }.second.isBlank())
                 assertEquals(
                     listOf(
                         "from" to origin.wireValue.toString(),
                         "scope" to (visibilityIndex + 1).toString(),
                         "recruid_id" to "37",
                     ),
-                    request.formFields(),
+                    fields.filterNot { it.first == "tempsuid" },
                 )
                 assertEquals(1, provider.completions)
             }
@@ -599,7 +635,7 @@ class DynamicApiServiceTest {
 
     @Test
     fun businessAndReadAuthenticationFailuresRefreshOnceWithoutReplay() = runTest {
-        val writeTransport = Transport().apply { body = """{"code":10403,"data":null}""" }
+        val writeTransport = Transport().apply { body = """{"code":401,"data":null}""" }
         val writeProvider = Provider()
         val writeService = service(writeTransport, writeProvider)
         try { writeService.toggleDynamicLike(writeService.beginActionScope(), 7); fail() }
@@ -608,10 +644,17 @@ class DynamicApiServiceTest {
         assertEquals(1, writeTransport.requests.size)
         assertEquals(0, writeProvider.completions)
 
+        val numericBusinessTransport = Transport().apply { body = """{"code":10403,"data":null}""" }
+        val numericBusinessProvider = Provider()
+        val numericBusinessService = service(numericBusinessTransport, numericBusinessProvider)
+        try { numericBusinessService.toggleDynamicLike(numericBusinessService.beginActionScope(), 7); fail() }
+        catch (error: DynamicException.Business) { assertEquals(10403, error.code) }
+        assertEquals(0, numericBusinessProvider.refreshes)
+
         for (failure in listOf<Throwable?>(null,
             IllegalStateException("outer", RisingStonesHttpException.ServerResponse(401, byteArrayOf())))) {
             val readTransport = Transport().apply {
-                body = """{"code":10403,"data":null}"""
+                body = """{"code":10403,"msg":"未登录","data":null}"""
                 this.failure = failure
             }
             val readProvider = Provider()
@@ -622,6 +665,47 @@ class DynamicApiServiceTest {
             assertEquals(1, readTransport.requests.size)
             assertEquals(0, readProvider.completions)
         }
+    }
+
+    @Test
+    fun deleteDynamicAndCommentSendJsonBodyWithTempSuid() = runTest {
+        val transport = Transport()
+        val provider = Provider()
+        val service = service(transport, provider)
+        val scope = service.beginActionScope()
+        transport.handler = { request ->
+            when (request.url.toHttpUrl().encodedPath) {
+                "/api/home/dynamic/dynamicCommentDetail" ->
+                    """{"code":10000,"data":{"rows":[{"id":9,"uuid":"fixture-user","mask_content":"Mine"}]}}"""
+                "/api/home/dynamic/dynamicDetail" ->
+                    """{"code":10000,"data":{"id":7,"uuid":"fixture-user"}}"""
+                "/api/home/groupAndRole/getCharacterBindInfo" ->
+                    """{"code":10000,"data":{"uuid":"fixture-user"}}"""
+                "/api/home/dynamic/deleteComment", "/api/home/dynamic/deleteDynamic" ->
+                    """{"code":10000,"data":null}"""
+                else -> error("Unexpected ${request.url}")
+            }
+        }
+        service.fetchComments(scope, 7, DynamicListQuery())
+        val commentDetailReq = transport.requests.last().url.toHttpUrl()
+        assertEquals("hottest", commentDetailReq.queryParameter("order"))
+        assertEquals("0", commentDetailReq.queryParameter("onlyLandlord"))
+        assertFalse(commentDetailReq.queryParameter("tempsuid").isNullOrBlank())
+
+        service.deleteOwnComment(scope, 9)
+        val deleteCommentReq = transport.requests.last()
+        assertEquals(RisingStonesHttpMethod.Delete, deleteCommentReq.method)
+        assertEquals("application/json; charset=UTF-8", deleteCommentReq.contentType)
+        assertFalse(deleteCommentReq.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertEquals("""{"comment_id":9}""", deleteCommentReq.body!!.decodeToString())
+
+        service.deleteOwnDynamic(scope, 7)
+        val deleteDynamicReq = transport.requests.last()
+        assertEquals(RisingStonesHttpMethod.Delete, deleteDynamicReq.method)
+        assertEquals("application/json; charset=UTF-8", deleteDynamicReq.contentType)
+        assertFalse(deleteDynamicReq.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertEquals("""{"dynamic_id":7}""", deleteDynamicReq.body!!.decodeToString())
+        assertEquals(2, provider.completions)
     }
 
     @Test
@@ -791,5 +875,5 @@ private class Transport : RisingStonesHttpClient {
         return RisingStonesHttpResponse(statusCode, emptyMap(), (handler?.invoke(request) ?: body).encodeToByteArray())
     }
 }
-private val Original = """{"id":1,"from":1,"uuid":"fixture-author","character_name":"Member","mask_content":"<p>Activity</p>","pic_url":"https://ff14risingstones.gcloud.com.cn/dynamic/sample.png,http://untrusted.test/image.png,https://untrusted.test/image.png","created_at":"2026-09-18 10:00:00"}"""
+private val Original = """{"id":1,"from":1,"uuid":"fixture-author","character_name":"Member","avatar":"https://fu5.web.sdo.com/avatar.png","mask_content":"<p>Activity</p>","pic_url":"https://ff14risingstones.gcloud.com.cn/dynamic/sample.png,http://untrusted.test/image.png,https://untrusted.test/image.png,javascript:alert(1)","created_at":"2026-09-18 10:00:00"}"""
 private val Shared = """{"id":2,"from":10,"from_id":"23","from_info":{"title":"Outfit","desc":"Description","main_image":"https://ff14risingstones.gcloud.com.cn/glamour/sample.png"}}"""

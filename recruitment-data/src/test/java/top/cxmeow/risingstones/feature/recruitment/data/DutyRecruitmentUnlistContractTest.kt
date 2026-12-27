@@ -49,8 +49,8 @@ class DutyRecruitmentUnlistContractTest {
   assertEquals(1,f.completed);assertEquals(0,f.refreshed)
  }
  @Test fun malformedAuthenticationAndTransportOutcomesNeverReplay()=runTest {
-  for(body in listOf("{}","not-json","""{"code":"10000"}""","""{"code":10002}""","""{"code":10003}""","""{"code":401}""")){
-   val f=F();f.body=body;val error=runCatching{f.api.unlist(71)}.exceptionOrNull();if(body.contains("10002"))assertTrue(error is DutyUnlistRejected)else assertTrue(error.toString(),error is DutyUnlistUnconfirmed)
+  for(body in listOf("{}","not-json","""{"code":"10000"}""","""{"code":10002}""","""{"code":10003}""","""{"code":10403,"msg":"请先登录"}""","""{"code":10105}""","""{"code":401}""")){
+   val f=F();f.body=body;val error=runCatching{f.api.unlist(71)}.exceptionOrNull();if(body.contains("10002")||body.contains("10003"))assertTrue(body,error is DutyUnlistRejected)else assertTrue("$body -> $error",error is DutyUnlistUnconfirmed)
    assertEquals(1,f.requests.size);assertEquals(0,f.refreshed)
   }
   for(status in listOf(401,403,500)){val f=F();f.status=status;assertTrue(runCatching{f.api.unlist(71)}.exceptionOrNull() is DutyUnlistUnconfirmed);assertEquals(1,f.requests.size)}

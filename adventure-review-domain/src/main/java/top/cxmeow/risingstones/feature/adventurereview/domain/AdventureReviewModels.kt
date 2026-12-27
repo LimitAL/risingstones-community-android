@@ -3,6 +3,7 @@ package top.cxmeow.risingstones.feature.adventurereview.domain
 import java.time.Instant
 import java.util.Locale
 import kotlin.math.round
+import top.cxmeow.risingstones.core.community.RisingStonesSpoilerText
 
 /** Adventure Review category (duties, store glamours, etc.). */
 data class AdventureReviewCategory(
@@ -106,6 +107,25 @@ data class AdventureReviewItemDetail(
     val id: Int get() = item.id
 }
 
+/** Five-tier rating label bucket matching the official 5-star breakdown. */
+enum class AdventureReviewRatingTier(val level: Int, val labelKey: String) {
+    Poor(1, "adventureReview.score.level1"),
+    BelowAverage(2, "adventureReview.score.level2"),
+    Okay(3, "adventureReview.score.level3"),
+    Recommended(4, "adventureReview.score.level4"),
+    HighlyRecommended(5, "adventureReview.score.level5");
+
+    companion object {
+        fun fromLevel(level: Int): AdventureReviewRatingTier = when (level) {
+            1 -> Poor
+            2 -> BelowAverage
+            3 -> Okay
+            4 -> Recommended
+            else -> HighlyRecommended
+        }
+    }
+}
+
 /** Integer score 1..10 where 2 points equal 1 star. */
 data class AdventureReviewScore(val value: Int) {
     init {
@@ -117,9 +137,13 @@ data class AdventureReviewScore(val value: Int) {
     /** 1..5 bucket rounding half-stars upward (e.g., 7 -> 3.5 stars -> level 4). */
     val level: Int get() = (value + 1) / 2
 
+    val ratingTier: AdventureReviewRatingTier get() = AdventureReviewRatingTier.fromLevel(level)
+
     companion object {
         fun of(value: Int): AdventureReviewScore? =
             if (value in 1..10) AdventureReviewScore(value) else null
+
+        fun ofOrNull(value: Int): AdventureReviewScore? = of(value)
 
         fun fromStars(stars: Double): AdventureReviewScore? =
             of(round(stars * 2.0).toInt())
@@ -181,6 +205,40 @@ data class AdventureReviewComment(
     val replyTo: AdventureReviewReplyTarget? = null,
 ) {
     val isReply: Boolean get() = rootId != 0 || parentId != 0
+
+    /**
+     * Plain text excerpt with inline `<span class="spoiler">` spans masked as `[剧透]`
+     * for surfaces such as reply headers and report previews.
+     */
+    val spoilerMaskedBodyText: String
+        get() {
+            if (bodySegments.none { it.spoilerId != null }) {
+                return if (bodySegments.isEmpty() && RisingStonesSpoilerText.containsSpoilerTag(bodyText)) {
+                    RisingStonesSpoilerText.maskSpoilerPlainText(bodyText)
+                } else {
+                    bodyText
+                }
+            }
+            val result = StringBuilder()
+            var previousId: Int? = null
+            for (segment in bodySegments) {
+                val spoilerId = segment.spoilerId
+                if (spoilerId != null) {
+                    if (spoilerId != previousId) {
+                        result.append(RisingStonesSpoilerText.DefaultInlinePlaceholder)
+                    }
+                } else {
+                    when (val content = segment.content) {
+                        is AdventureReviewRichSegment.Content.Text -> result.append(content.value)
+                        is AdventureReviewRichSegment.Content.Link -> result.append(content.text)
+                        is AdventureReviewRichSegment.Content.Emoji -> result.append("[emo${content.number}]")
+                        is AdventureReviewRichSegment.Content.Mention -> result.append(content.text)
+                    }
+                }
+                previousId = spoilerId
+            }
+            return result.toString()
+        }
 
     /** Applies the toggle-like endpoint delta (>0 liked, <0 unliked, 0 unchanged). */
     fun applyLikeResult(value: Int): AdventureReviewComment {
@@ -291,7 +349,7 @@ data class AdventureReviewReportCategory(
 )
 
 data class AdventureReviewReportDraft(
-    val commentId: Int,
+    val commentId: String,
     val categoryId: Int,
     val note: String = "",
     val evidenceImageUrls: List<String> = emptyList(),
@@ -299,6 +357,24 @@ data class AdventureReviewReportDraft(
     val shieldsAuthor: Boolean = false,
     val hasAuthor: Boolean = true,
 ) {
+    constructor(
+        commentId: Int,
+        categoryId: Int,
+        note: String = "",
+        evidenceImageUrls: List<String> = emptyList(),
+        unfollowsAuthor: Boolean = false,
+        shieldsAuthor: Boolean = false,
+        hasAuthor: Boolean = true,
+    ) : this(
+        commentId = commentId.toString(),
+        categoryId = categoryId,
+        note = note,
+        evidenceImageUrls = evidenceImageUrls,
+        unfollowsAuthor = unfollowsAuthor,
+        shieldsAuthor = shieldsAuthor,
+        hasAuthor = hasAuthor,
+    )
+
     companion object {
         const val NOTE_LIMIT = 200
         const val EVIDENCE_IMAGE_LIMIT = 9

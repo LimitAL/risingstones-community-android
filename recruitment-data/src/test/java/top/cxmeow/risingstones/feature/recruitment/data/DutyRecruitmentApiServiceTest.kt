@@ -127,6 +127,35 @@ class DutyRecruitmentApiServiceTest {
     }
 
     @Test
+    fun targetLocationCustomLabelCoverFallbackAndBooleanFlagsMatchIos() = runBlocking {
+        val transport = object : RisingStonesHttpClient {
+            override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                val path = request.url.toHttpUrl().encodedPath
+                val body = when {
+                    path.endsWith("/recruitNeList") -> """{"code":10000,"data":{"count":1,"rows":[{"id":1,"character_name":"A","title":"T","target_area_name":"陆行鸟","is_response":"2"}]}}"""
+                    path.endsWith("/recruitGuildList") -> """{"code":10000,"data":{"count":1,"rows":[{"id":2,"guild_name":"G","labelInfo":[{"name":"Raids"}],"custom_label":"Alpha,Beta"}]}}"""
+                    path.endsWith("/recruitOtherList") -> """{"code":10000,"data":{"count":1,"rows":[{"id":3,"category_name":"C","title":"O","character_name":"A","cover_pic":"","detail_pic":"https://cdn.test/detail.jpg","target_area_name":"莫古力"}]}}"""
+                    path.endsWith("/getRecruitFbDetail") -> """{"code":10000,"data":{"id":4,"is_response":2,"is_share":-1}}"""
+                    else -> error("Unexpected $path")
+                }
+                return RisingStonesHttpResponse(200, emptyMap(), body.encodeToByteArray())
+            }
+        }
+        val service = service(transport)
+        val beginner = service.fetchCommunityRecruitments(CommunityRecruitmentQuery(CommunityRecruitmentKind.Beginner)).items.single()
+        assertEquals("陆行鸟 全部服务器", beginner.targetLocation)
+        assertTrue(beginner.beginner!!.isResponded)
+        val guild = service.fetchCommunityRecruitments(CommunityRecruitmentQuery(CommunityRecruitmentKind.Guild)).items.single()
+        assertEquals(listOf("Raids", "Alpha,Beta"), guild.guild!!.labels)
+        val other = service.fetchCommunityRecruitments(CommunityRecruitmentQuery(CommunityRecruitmentKind.Other)).items.single()
+        assertEquals("https://static.web.sdo.com/jijiamobile/pic/ff14/ffstones/default_recruit_cover.jpg", other.coverUrl)
+        assertEquals("莫古力 全部服务器", other.targetLocation)
+        val detail = service.fetchDutyRecruitmentDetail(4)
+        assertTrue(detail.isResponded)
+        assertTrue(detail.isShare)
+    }
+
+    @Test
     fun beginnerDetailResponseAndRolePlayCommunityDataAreFullyMapped() = runBlocking {
         val transport = RecruitmentTransport()
         val service = service(transport)
@@ -185,82 +214,81 @@ class DutyRecruitmentApiServiceTest {
     }
 
     @Test
-    fun acceptedCodesPreserveRecruitmentReadsWithoutRefreshingForContradictoryMessages() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = RecruitmentResponseCodeTransport(code)
-            val provider = RecruitmentResponseCodeCredential()
-            val service = service(transport, provider)
-            assertEquals(42, service.fetchDutyRecruitments(DutyRecruitmentListQuery()).items.single().id)
-            assertEquals(42, service.fetchDutyRecruitmentDetail(42).summary.id)
-            for (kind in CommunityRecruitmentKind.entries) {
-                assertEquals(1, service.fetchCommunityRecruitments(CommunityRecruitmentQuery(kind)).items.size)
-            }
-            assertEquals(11, service.fetchCommunityRecruitmentDetail(11, CommunityRecruitmentKind.Beginner).summary.id)
-            assertEquals(14, service.fetchCommunityRecruitmentDetail(14, CommunityRecruitmentKind.RolePlay).summary.id)
-            assertEquals(1, service.fetchCatalogs().jobs.size)
-            assertEquals(1, service.fetchRolePlayMembers(14).size)
-            assertEquals(1, service.fetchRolePlayReviews(14, 1, 10).items.size)
-            assertEquals(1, service.fetchRolePlaySubcomments("review-1", 1, 3).items.size)
-            assertEquals(listOf(1, 2, 3, 4, 5), service.fetchRolePlayRating(14).counts)
-            assertEquals(1, service.fetchCommunityFilterCatalog(CommunityRecruitmentKind.Beginner).styles.size)
-            assertEquals(16, transport.requests.size)
-            assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
+    fun strict10000PreservesRecruitmentReadsWithoutRefreshingWhile10002IsRejected() = runBlocking {
+        val transport = RecruitmentResponseCodeTransport(10000)
+        val provider = RecruitmentResponseCodeCredential()
+        val service = service(transport, provider)
+        assertEquals(42, service.fetchDutyRecruitments(DutyRecruitmentListQuery()).items.single().id)
+        assertEquals(42, service.fetchDutyRecruitmentDetail(42).summary.id)
+        for (kind in CommunityRecruitmentKind.entries) {
+            assertEquals(1, service.fetchCommunityRecruitments(CommunityRecruitmentQuery(kind)).items.size)
         }
+        assertEquals(11, service.fetchCommunityRecruitmentDetail(11, CommunityRecruitmentKind.Beginner).summary.id)
+        assertEquals(14, service.fetchCommunityRecruitmentDetail(14, CommunityRecruitmentKind.RolePlay).summary.id)
+        assertEquals(1, service.fetchCatalogs().jobs.size)
+        assertEquals(1, service.fetchRolePlayMembers(14).size)
+        assertEquals(1, service.fetchRolePlayReviews(14, 1, 10).items.size)
+        assertEquals(1, service.fetchRolePlaySubcomments("review-1", 1, 3).items.size)
+        assertEquals(listOf(1, 2, 3, 4, 5), service.fetchRolePlayRating(14).counts)
+        assertEquals(1, service.fetchCommunityFilterCatalog(CommunityRecruitmentKind.Beginner).styles.size)
+        assertEquals(16, transport.requests.size)
+        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
+
+        val rejectedTransport = RecruitmentResponseCodeTransport(10002)
+        val rejected = assertThrows(DutyRecruitmentException.Business::class.java) {
+            runBlocking { service(rejectedTransport, provider).fetchDutyRecruitmentDetail(42) }
+        }
+        assertEquals(10002, rejected.code)
+        assertEquals(0, provider.refreshes)
     }
 
     @Test
-    fun acceptedCodesRemainAvailableForAnonymousPublicReads() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = RecruitmentResponseCodeTransport(code)
-            assertEquals(42, service(transport, MissingRecruitmentCredential)
-                .fetchDutyRecruitments(DutyRecruitmentListQuery()).items.single().id)
-            assertEquals(1, transport.requests.size)
-            assertTrue(transport.requests.single().headers.isEmpty())
-        }
+    fun strict10000RemainsAvailableForAnonymousPublicReads() = runBlocking {
+        val transport = RecruitmentResponseCodeTransport(10000)
+        assertEquals(42, service(transport, MissingRecruitmentCredential)
+            .fetchDutyRecruitments(DutyRecruitmentListQuery()).items.single().id)
+        assertEquals(1, transport.requests.size)
+        assertTrue(transport.requests.single().headers.isEmpty())
     }
 
     @Test
-    fun acceptedCodesSubmitEachRecruitmentMutationOnlyOnce() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = RecruitmentResponseCodeTransport(code)
-            val provider = RecruitmentResponseCodeCredential()
-            val service = service(transport, provider)
-            assertEquals("Leader contact", service.respondToDutyRecruitment(42, "Fixture contact"))
-            assertEquals("Recruiter contact", service.respondToBeginnerRecruitment(11, "Fixture contact"))
-            assertEquals(1, service.likeRolePlayReview("review-1"))
-            assertEquals(listOf("responseRecruitFb", "responseNoviceEntertain", "rpCommentlike"),
-                transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
-            assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Post })
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
-        }
+    fun strict10000SubmitsEachRecruitmentMutationOnlyOnce() = runBlocking {
+        val transport = RecruitmentResponseCodeTransport(10000)
+        val provider = RecruitmentResponseCodeCredential()
+        val service = service(transport, provider)
+        assertEquals("Leader contact", service.respondToDutyRecruitment(42, "Fixture contact"))
+        assertEquals("Recruiter contact", service.respondToBeginnerRecruitment(11, "Fixture contact"))
+        assertEquals(1, service.likeRolePlayReview("review-1"))
+        assertEquals(listOf("responseRecruitFb", "responseNoviceEntertain", "rpCommentlike"),
+            transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
+        assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Post })
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
     }
 
     @Test
-    fun acceptedCodesStillRequireExistingListDetailAndLikePayloads() {
-        for (code in listOf(10000, 10002)) {
-            val transport = RecruitmentResponseCodeTransport(code, omitPayload = true)
-            val provider = RecruitmentResponseCodeCredential()
-            val service = service(transport, provider)
-            val actions = listOf<suspend () -> Any>(
-                { service.fetchDutyRecruitments(DutyRecruitmentListQuery()) },
-                { service.fetchDutyRecruitmentDetail(42) },
-                { service.fetchCommunityRecruitments(CommunityRecruitmentQuery(CommunityRecruitmentKind.Guild)) },
-                { service.fetchCommunityRecruitmentDetail(11, CommunityRecruitmentKind.Beginner) },
-                { service.fetchRolePlayMembers(14) },
-                { service.fetchRolePlayReviews(14, 1, 10) },
-                { service.fetchRolePlaySubcomments("review-1", 1, 3) },
-                { service.likeRolePlayReview("review-1") },
-            )
-            actions.forEach { action ->
-                assertThrows(DutyRecruitmentException.MissingPayload::class.java) { runBlocking { action() } }
-            }
-            assertEquals(actions.size, transport.requests.size)
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
+    fun strict10000StillRequiresExistingListDetailAndLikePayloads() {
+        val transport = RecruitmentResponseCodeTransport(10000, omitPayload = true)
+        val provider = RecruitmentResponseCodeCredential()
+        val service = service(transport, provider)
+        val actions = listOf<suspend () -> Any>(
+            { service.fetchDutyRecruitments(DutyRecruitmentListQuery()) },
+            { service.fetchDutyRecruitmentDetail(42) },
+            { service.fetchCommunityRecruitments(CommunityRecruitmentQuery(CommunityRecruitmentKind.Guild)) },
+            { service.fetchCommunityRecruitmentDetail(11, CommunityRecruitmentKind.Beginner) },
+            { service.fetchRolePlayMembers(14) },
+            { service.fetchRolePlayReviews(14, 1, 10) },
+            { service.fetchRolePlaySubcomments("review-1", 1, 3) },
+            { service.likeRolePlayReview("review-1") },
+        )
+        actions.forEach { action ->
+            assertThrows(DutyRecruitmentException.MissingPayload::class.java) { runBlocking { action() } }
         }
+        assertEquals(actions.size, transport.requests.size)
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
     }
 
     @Test
@@ -314,15 +342,31 @@ class DutyRecruitmentApiServiceTest {
     }
 
     @Test
-    fun explicitConflictCanResolveToAcceptedCodeWithoutAnotherRefresh() = runBlocking {
+    fun explicitConflictCanResolveToStrict10000WithoutAnotherRefresh() = runBlocking {
         val transport = RecruitmentResponseCodeTransport(10105)
         val provider = RecruitmentResponseCodeCredential().apply {
-            onResolution = { transport.code = 10002 }
+            onResolution = { transport.code = 10000 }
         }
         assertEquals(42, service(transport, provider).fetchDutyRecruitmentDetail(42).summary.id)
         assertEquals(2, transport.requests.size)
         assertEquals(1, provider.resolutions)
         assertEquals(0, provider.refreshes)
+    }
+
+    @Test
+    fun generatesFreshTempSuidPerRequestByDefault() = runBlocking {
+        val transport = RecruitmentResponseCodeTransport(10000)
+        val service = DutyRecruitmentApiService(
+            RisingStonesPublicApiClient(transport, listOf("https://rising.test")),
+            RecruitmentCredential,
+        )
+
+        service.fetchRolePlayRating(14)
+        service.fetchRolePlayRating(14)
+
+        val suid1 = transport.requests[0].url.toHttpUrl().queryParameter("tempsuid")
+        val suid2 = transport.requests[1].url.toHttpUrl().queryParameter("tempsuid")
+        assertTrue(!suid1.isNullOrBlank() && !suid2.isNullOrBlank() && suid1 != suid2)
     }
 
     private fun service(transport: RisingStonesHttpClient, provider: RisingStonesSessionProvider = RecruitmentCredential) = DutyRecruitmentApiService(

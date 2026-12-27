@@ -131,6 +131,17 @@ internal fun DynamicCommentActions(runtime: DynamicActionRuntime, comment: Dynam
                 if (model.canUpload) TextButton(onClick = runtime.chooseImage, enabled = !state.isSubmitting) {
                     Text(stringResource(R.string.dynamic_choose_image))
                 }
+                Spacer(Modifier.weight(1f))
+                val count = DynamicContentRules.textLength(state.editor.text)
+                if (count * 5 > DynamicContentRules.MaximumContentLength * 4) {
+                    Text(
+                        text = "$count/${DynamicContentRules.MaximumContentLength}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (count >= DynamicContentRules.MaximumContentLength)
+                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.CenterVertically),
+                    )
+                }
             }
             if (state.editor.emojiPickerOpen) LazyRow(Modifier.testTag("dynamic-emoji-picker"), horizontalArrangement = Arrangement.spacedBy(4.dp)) { items((1..46).toList()) { number -> AsyncImage(model = dynamicEmojiUrl(number), contentDescription = stringResource(R.string.dynamic_emoji_number, number), modifier = Modifier.size(44.dp).clickable { model.insertEmoji(number) }) } }
             if (state.editor.mentionPickerOpen) LazyRow(Modifier.testTag("dynamic-mention-picker")) {

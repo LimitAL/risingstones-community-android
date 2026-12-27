@@ -19,6 +19,9 @@ isolated_surfaces=(
   glamour-data
   recruitment-data
   personal-data-data
+  settings-data
+  safety-data
+  adventure-review-data
   ui-compose
   forum-ui-compose
   dynamic-ui-compose
@@ -27,6 +30,7 @@ isolated_surfaces=(
   glamour-ui-compose
   personal-data-ui-compose
   guild-ui-compose
+  adventure-review-ui-compose
 )
 
 if [[ -z "$version" ]]; then

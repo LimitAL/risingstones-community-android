@@ -23,7 +23,9 @@ class GuildImageUploadApiServiceTest {
             val token = fixture.requests[fixture.requests.size - 2]
             val put = fixture.requests.last()
             assertEquals("/api/common/getCOSTokenI", token.url.toHttpUrl().encodedPath)
+            assertEquals("guild", token.url.toHttpUrl().queryParameter("channel"))
             assertEquals(purpose.officialChannel, token.url.toHttpUrl().queryParameter("channel"))
+            assertFalse(token.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
             assertEquals("synthetic-login-agent", token.headers["User-Agent"])
             assertTrue(token.headers.containsKey("Cookie"))
             assertEquals(RisingStonesHttpMethod.Put, put.method)

@@ -152,6 +152,16 @@ class GlamourCandidateSearchViewModel(private val service: GlamourService) : Vie
         )
     }
 
+    fun typedSelection(candidate: GlamourCandidate): GlamourSearchSelection {
+        val base = selection(candidate)
+        val current = mutableState.value
+        return base.copy(
+            equipmentId = candidate.id.takeIf { current.kind == GlamourCandidateKind.Equipment },
+            glassesId = candidate.id.takeIf { current.kind == GlamourCandidateKind.Glasses },
+            ornamentId = candidate.id.takeIf { current.kind == GlamourCandidateKind.Ornament },
+        )
+    }
+
     fun clearProtectedContent() {
         resetCancel()
         mutableState.update { it.copy(error = GlamourException.AuthenticationRequired.message) }

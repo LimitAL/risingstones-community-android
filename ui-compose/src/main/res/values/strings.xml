@@ -35,4 +35,9 @@
     <string name="rising_stones_capability_guild_read">Free company and photos</string>
     <string name="rising_stones_capability_guild_write">Free company interactions</string>
     <string name="rising_stones_capability_guild_image_upload">Free company image upload</string>
+    <string name="rising_stones_capability_settings">Account settings</string>
+    <string name="rising_stones_capability_safety">Safety and moderation</string>
+    <string name="rising_stones_capability_glamour_write">Glamour interactions</string>
+    <string name="rising_stones_capability_avatar_image_upload">Avatar image upload</string>
+    <string name="rising_stones_capability_recruitment_image_upload">Recruitment image upload</string>
 </resources>

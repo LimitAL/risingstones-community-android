@@ -11,7 +11,7 @@ class DynamicCommentEditorTest {
         val state = DynamicCommentEditorState().insert("@Member", mention).insert(" [emo46]")
         val (html, mentions) = state.prepareComment()
         assertTrue(html.contains("data-uuid=\"uuid#Member\""))
-        assertTrue(html.contains("https://static.web.sdo.com/jijiamobile/pic/ff14/2023ffstone/emo46.png"))
+        assertTrue(html.contains("<span class=\"at-emo\">[emo46]</span>"))
         assertEquals(listOf(mention), mentions)
     }
 
@@ -35,7 +35,7 @@ class DynamicCommentEditorTest {
         val mention = DynamicCommentMention("id", "Name[emo1]")
         val state = DynamicCommentEditorState().insert("@Name[emo1] ", mention).insert("<&")
         val prepared = state.prepareComment()
-        assertEquals(0, Regex("emo1.png").findAll(prepared.html).count())
+        assertEquals(0, Regex("at-emo").findAll(prepared.html).count())
         assertTrue(prepared.html.contains("&lt;&amp;"))
         assertEquals(listOf(mention), prepared.mentions)
     }

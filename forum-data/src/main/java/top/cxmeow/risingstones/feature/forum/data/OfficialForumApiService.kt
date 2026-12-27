@@ -34,17 +34,30 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumActionEligibili
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumInteractionService
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesFormEncoding
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
+import top.cxmeow.risingstones.network.RisingStonesImageUploadChannel
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
 import top.cxmeow.risingstones.network.RisingStonesHttpException
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
+import top.cxmeow.risingstones.network.withTempSuid
+import top.cxmeow.risingstones.network.withTempSuidField
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import top.cxmeow.risingstones.core.community.RisingStonesCommunityLevel
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumAuthor
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumAuthoringService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumBrowsingService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumBrowseQuery
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumBrowsePage
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCategory
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentLocatorService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumContentKind
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumDynamicVisibility
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumFeedFilter
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumComment
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentAuthoringService
@@ -52,6 +65,10 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentDraft
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentImageUpload
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentMention
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentQuery
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumGuideCreateDraft
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumGuidePart
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumGuideUpdateDraft
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumLocatedComment
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumMentionCandidate
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumException
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumListQuery
@@ -59,9 +76,13 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumIdentityConflic
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPage
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPart
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPartFilter
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostCreateDraft
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostCreateResult
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostDetail
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostEditSource
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostInteraction
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostSummary
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostUpdateDraft
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostVote
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostVoteOption
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchQuery
@@ -69,17 +90,16 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchField
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSubCommentQuery
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumTextSearchService
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSearchService
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSummary
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumVoteDraft
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumVoteResult
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 
 private val EmptyRisingStonesIdentityConflictState =
     MutableStateFlow(OfficialForumIdentityConflictState())
@@ -96,11 +116,14 @@ class OfficialForumApiService(
         sessionProvider as? OfficialForumIdentityConflictHandler,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) : OfficialForumBrowsingService, OfficialForumInteractionService, OfficialForumCommentAuthoringService,
-    OfficialForumActionEligibilityService, OfficialForumTextSearchService {
+    OfficialForumActionEligibilityService, OfficialForumTextSearchService,
+    OfficialForumAuthoringService, OfficialForumCommentLocatorService, OfficialForumUserSearchService {
     override val canPerformAuthenticatedWrites: Boolean
         get() = RisingStonesCapability.ForumWrite in sessionProvider?.capabilities.orEmpty()
     override val canUploadCommentImages: Boolean
         get() = RisingStonesCapability.ForumImageUpload in sessionProvider?.capabilities.orEmpty()
+    override val canUploadPostImages: Boolean
+        get() = canUploadCommentImages
     override val canAttemptAuthenticatedWrites: Boolean
         get() = canPerformAuthenticatedWrites ||
             (sessionProvider as? RisingStonesExplicitCapabilityProvider)
@@ -109,6 +132,8 @@ class OfficialForumApiService(
         get() = canUploadCommentImages ||
             (sessionProvider as? RisingStonesExplicitCapabilityProvider)
                 ?.canAttemptCapability(RisingStonesCapability.ForumImageUpload) == true
+    override val canAttemptPostImageUpload: Boolean
+        get() = canAttemptCommentImageUpload
     override val canReadMentionCandidates: Boolean
         get() = RisingStonesCapability.AccountRead in sessionProvider?.capabilities.orEmpty()
     override val identityConflictState: StateFlow<OfficialForumIdentityConflictState>
@@ -185,7 +210,7 @@ class OfficialForumApiService(
                 query("page", page),
                 query("limit", limit),
                 query("pageTime", pageTime?.takeIf { page > 1 }.orEmpty()),
-                query("tempsuid", temporarySessionId),
+                query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
             ),
             terminalCodes = setOf(SearchEmptyResultCode),
         )
@@ -248,10 +273,53 @@ class OfficialForumApiService(
                 query("order", query.order.wireValue),
                 query("page", page),
                 query("limit", limit),
-                query("tempsuid", temporarySessionId),
+                query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
             ),
         ).verified()
         return response.data.page(page, limit)
+    }
+
+    override suspend fun fetchLocatedComment(id: Int): OfficialForumLocatedComment? {
+        val response = get<LocatedCommentResponse>(
+            "api/home/posts/detailByCommentIdHome",
+            listOf(query("id", id)),
+        ).verified()
+        val obj = response.data as? JsonObject ?: return null
+        val infoElement = obj["commentInfo"] ?: obj["comment_info"] ?: return null
+        val infoObj = infoElement as? JsonObject ?: return null
+        return json.decodeFromJsonElement<LocatedCommentDto>(infoObj).domain()
+    }
+
+    override suspend fun searchUsers(
+        keywords: String,
+        page: Int,
+        limit: Int,
+    ): OfficialForumPage<OfficialForumUserSummary> {
+        val normalizedPage = page.coerceAtLeast(1)
+        val normalizedLimit = limit.coerceAtLeast(1)
+        val response = get<UserSearchResponse>(
+            "api/common/search",
+            listOf(
+                query("type", 6),
+                query("keywords", keywords),
+                query("part_id", ""),
+                query("orderBy", "comment"),
+                query("page", normalizedPage),
+                query("limit", normalizedLimit),
+                query("pageTime", ""),
+                query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
+            ),
+            terminalCodes = setOf(SearchEmptyResultCode),
+        )
+        if (response.code == SearchEmptyResultCode) {
+            return OfficialForumPage(emptyList(), 0, normalizedPage)
+        }
+        response.verified()
+        val rows = response.data ?: emptyList()
+        val users = rows.mapNotNull(UserSearchDto::domain)
+        val loaded = (normalizedPage - 1) * normalizedLimit + rows.size
+        val total = if (rows.size >= normalizedLimit) loaded + 1 else loaded
+        return OfficialForumPage(users, total, normalizedPage)
     }
 
     override suspend fun likePost(id: Int): Int = performLike(id, targetType = "1")
@@ -260,17 +328,34 @@ class OfficialForumApiService(
 
     private suspend fun performLike(id: Int, targetType: String): Int = formPost<MutationResponse, Int>(
         path = "api/home/posts/like",
-        fields = listOf("id" to id.toString(), "type" to targetType, "tempsuid" to temporarySessionId),
-    ) { response -> response.data.intValue?.takeIf { it == 1 || it == -1 }
-        ?: throw OfficialForumException.MissingPayload }
+        fields = listOf(
+            "id" to id.toString(),
+            "type" to targetType,
+            RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid(),
+        ),
+    ) { response -> parseLikeOrStarData(response.data) }
 
     override suspend fun starPost(id: Int): Int = formPost<MutationResponse, Int>(
         path = "api/home/posts/star",
-        fields = listOf("posts_id" to id.toString(), "tempsuid" to temporarySessionId),
-    ) { response -> response.data.intValue?.takeIf { it == 1 || it == -1 }
-        ?: throw OfficialForumException.MissingPayload }
+        fields = listOf(
+            "posts_id" to id.toString(),
+            RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid(),
+        ),
+    ) { response -> parseLikeOrStarData(response.data) }
 
-    override suspend fun uploadCommentImage(image: OfficialForumCommentImageUpload): String {
+    private fun parseLikeOrStarData(data: JsonElement): Int {
+        if (data is JsonArray && data.isEmpty()) return 0
+        return data.intValue?.takeIf { it == 1 || it == -1 }
+            ?: throw OfficialForumException.MissingPayload
+    }
+
+    override suspend fun uploadCommentImage(image: OfficialForumCommentImageUpload): String =
+        uploadToPosts(image)
+
+    override suspend fun uploadPostImage(image: OfficialForumCommentImageUpload): String =
+        uploadToPosts(image)
+
+    private suspend fun uploadToPosts(image: OfficialForumCommentImageUpload): String {
         if (image.bytes.isEmpty() || image.bytes.size > MaximumCommentImageBytes) {
             throw OfficialForumException.ImageUploadFailed
         }
@@ -282,7 +367,10 @@ class OfficialForumApiService(
                 client.execute(
                     RisingStonesApiRequest(
                         path,
-                        query = listOf(query("channel", "default"), query("tempsuid", temporarySessionId)),
+                        query = listOf(
+                            query("channel", RisingStonesImageUploadChannel.Posts.rawValue),
+                            query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
+                        ),
                         headers = authorization.authorizer.headers(
                             path,
                             RisingStonesAuthenticationRequirement.Required,
@@ -293,11 +381,13 @@ class OfficialForumApiService(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (error.isHttpAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
+                if (error.isHttpAuthenticationFailure(json)) refreshAfterWriteAuthenticationFailure()
                 throw OfficialForumException.ImageUploadFailed
             }
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(tokenResponse.statusCode)) {
+                refreshAfterWriteAuthenticationFailure()
+            }
             if (tokenResponse.statusCode !in 200..299) {
-                if (tokenResponse.statusCode in setOf(401, 403)) refreshAfterWriteAuthenticationFailure()
                 throw OfficialForumException.ImageUploadFailed
             }
             val token = try {
@@ -305,14 +395,14 @@ class OfficialForumApiService(
             } catch (_: SerializationException) {
                 throw OfficialForumException.ImageUploadFailed
             }
-            if (!RisingStonesResponsePolicy.accepts(token.code)) {
+            if (!RisingStonesResponsePolicy.isStrictSuccess(token.code)) {
+                if (token.isIdentityConflict()) throw OfficialForumException.IdentityConflict
                 if (token.isAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
                 throw OfficialForumException.Business(token.code, token.message)
             }
             val payload = token.data ?: throw OfficialForumException.ImageUploadFailed
-            val now = Instant.now().epochSecond
-            if (payload.startTime <= 0 || payload.startTime > now || now >= payload.expiredTime ||
-                payload.startTime >= payload.expiredTime || !safeObjectDirectory(payload.keyDir) ||
+            if (payload.startTime <= 0L || payload.startTime >= payload.expiredTime ||
+                !safeObjectDirectory(payload.keyDir) ||
                 listOf(payload.credentials.tmpSecretId, payload.credentials.tmpSecretKey,
                     payload.credentials.sessionToken).any { it.isBlank() || it.any(Char::isISOControl) }
             ) throw OfficialForumException.ImageUploadFailed
@@ -352,10 +442,12 @@ class OfficialForumApiService(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (error.isHttpAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
+                if (error.isHttpAuthenticationFailure(json)) refreshAfterWriteAuthenticationFailure()
                 throw OfficialForumException.ImageUploadFailed
             }
-            if (upload.statusCode in setOf(401, 403)) refreshAfterWriteAuthenticationFailure()
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(upload.statusCode)) {
+                refreshAfterWriteAuthenticationFailure()
+            }
             if (upload.statusCode !in 200..299) throw OfficialForumException.ImageUploadFailed
             if (authorization.attempt?.complete() == false) throw OfficialForumException.AuthenticationRequired
             return uploadUrl
@@ -400,7 +492,7 @@ class OfficialForumApiService(
                 "parent_id" to draft.parentId.toString(),
                 "root_parent" to draft.rootParentId.toString(),
                 "comment_pic" to draft.commentPictureText,
-                "tempsuid" to temporarySessionId,
+                RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid(),
             ) + mentions.distinct().flatMapIndexed { index, mention ->
                 listOf(
                     "atInfo[$index][uuid]" to mention.uuid,
@@ -414,10 +506,15 @@ class OfficialForumApiService(
     }
 
     override suspend fun deleteComment(id: Int): Unit =
-        formDelete<MutationResponse, Unit>(
-            path = "api/home/posts/deleteComment",
-            body = "comment_id=$id".encodeToByteArray(),
-        ) { }
+        authenticatedWrite<MutationResponse, Unit>("api/home/posts/deleteComment", RisingStonesCapability.ForumWrite, { }) { headers ->
+            RisingStonesApiRequest.jsonDelete(
+                path = "api/home/posts/deleteComment",
+                body = buildJsonObject { put("comment_id", id.toString()) },
+                query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                headers = headers,
+                json = json,
+            )
+        }
 
     override suspend fun submitVote(draft: OfficialForumVoteDraft): OfficialForumVoteResult {
         val options = draft.options.map { VoteSubmitOption(it.title, it.optionId) }
@@ -426,7 +523,7 @@ class OfficialForumApiService(
             fields = listOf(
                 "posts_id" to draft.postId.toString(),
                 "options" to json.encodeToString(options),
-                "tempsuid" to temporarySessionId,
+                RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid(),
             ),
         ) { response ->
             val payload = response.data ?: throw OfficialForumException.MissingPayload
@@ -448,6 +545,168 @@ class OfficialForumApiService(
             OfficialForumVoteResult(total, details)
         }
     }
+
+    override suspend fun createPost(draft: OfficialForumPostCreateDraft): OfficialForumPostCreateResult {
+        val fields = buildList {
+            add("id" to "")
+            add("updated_at" to "")
+            addAll(atInfoFormFields(draft.mentions))
+            add("type" to OfficialForumContentKind.Post.wireValue.toString())
+            add("part_id" to draft.partId.toString())
+            add("title" to draft.title)
+            add("is_share" to draft.sharing.isShareFormValue)
+            add("is_spoiler" to if (draft.isSpoiler) "1" else "0")
+            add("content" to draft.contentHtml)
+            add("scope" to draft.sharing.scopeFormValue)
+            add("cover_pic" to draft.coverPic)
+            add("has_vote" to if (draft.vote == null) "0" else "1")
+            draft.vote?.let { addAll(OfficialForumPostVoteForm.fields(it)) }
+            add(RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid())
+        }
+        return submitPostCreation(fields)
+    }
+
+    override suspend fun fetchGuideParts(): List<OfficialForumGuidePart> {
+        val response = get<PartListResponse>(
+            "api/home/posts/partList",
+            listOf(query("type", OfficialForumContentKind.Guide.wireValue)),
+        ).verified()
+        return (response.data ?: throw OfficialForumException.MissingPayload).guidePartTree()
+    }
+
+    override suspend fun createGuide(draft: OfficialForumGuideCreateDraft): OfficialForumPostCreateResult {
+        require(draft.coverPic.isNotBlank()) { "Guide cover_pic is required" }
+        val fields = buildList {
+            add("id" to "")
+            add("updated_at" to "")
+            addAll(atInfoFormFields(draft.mentions))
+            add("type" to OfficialForumContentKind.Guide.wireValue.toString())
+            add("part_id" to draft.partId.toString())
+            add("title" to draft.title)
+            add("is_share" to draft.sharing.isShareFormValue)
+            add("is_spoiler" to if (draft.isSpoiler) "1" else "0")
+            add("content" to draft.contentHtml)
+            add("cover_pic" to draft.coverPic)
+            add("scope" to draft.sharing.scopeFormValue)
+            add(RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid())
+        }
+        return submitPostCreation(fields)
+    }
+
+    private suspend fun submitPostCreation(fields: List<Pair<String, String>>): OfficialForumPostCreateResult {
+        val path = "api/home/posts/create"
+        return authenticatedWriteWithUnconfirmed<PostCreateResponse, OfficialForumPostCreateResult>(
+            path = path,
+            capability = RisingStonesCapability.ForumWrite,
+            onSerializationError = { OfficialForumException.PostCreationUnconfirmed },
+            map = { response ->
+                val postId = response.data?.id?.intValue?.takeIf { it > 0 }
+                    ?: throw OfficialForumException.PostCreationUnconfirmed
+                OfficialForumPostCreateResult(postId)
+            },
+        ) { headers ->
+            RisingStonesApiRequest.formPost(
+                path = path,
+                query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                fields = fields,
+                headers = headers,
+            )
+        }
+    }
+
+    override suspend fun updatePost(draft: OfficialForumPostUpdateDraft) {
+        sendUpdate(
+            PostUpdateBody(
+                id = draft.postId,
+                updatedAt = draft.updatedAt,
+                atInfo = dedupedMentions(draft.newMentions).map { AtInfoBody(it.uuid, it.name) },
+                type = OfficialForumContentKind.Post.wireValue,
+                partId = draft.partId.toString(),
+                title = draft.title,
+                isShare = draft.sharing.isShareFormValue.toIntOrNull() ?: 0,
+                content = draft.contentHtml,
+                scope = draft.sharing.scopeFormValue.toIntOrNull() ?: 1,
+                coverPic = draft.coverPic,
+                hasVote = if (draft.hasVote) 1 else 0,
+                isSpoiler = if (draft.isSpoiler) 1 else 0,
+            ),
+        )
+    }
+
+    override suspend fun updateGuide(draft: OfficialForumGuideUpdateDraft) {
+        sendUpdate(
+            PostUpdateBody(
+                id = draft.postId,
+                updatedAt = draft.updatedAt,
+                atInfo = dedupedMentions(draft.newMentions).map { AtInfoBody(it.uuid, it.name) },
+                type = OfficialForumContentKind.Guide.wireValue,
+                partId = draft.partId.toString(),
+                title = draft.title,
+                isShare = draft.sharing.isShareFormValue.toIntOrNull() ?: 0,
+                content = draft.contentHtml,
+                scope = draft.sharing.scopeFormValue.toIntOrNull() ?: 1,
+                coverPic = draft.coverPic,
+                hasVote = null,
+                isSpoiler = if (draft.isSpoiler) 1 else 0,
+            ),
+        )
+    }
+
+    private suspend fun sendUpdate(body: PostUpdateBody) {
+        val path = "api/home/posts/updatePosts"
+        val encodedBody = updateJson.encodeToString(body).encodeToByteArray()
+        authenticatedWriteWithUnconfirmed<MutationResponse, Unit>(
+            path = path,
+            capability = RisingStonesCapability.ForumWrite,
+            onSerializationError = { OfficialForumException.PostUpdateUnconfirmed },
+            map = { Unit },
+        ) { headers ->
+            RisingStonesApiRequest(
+                path = path,
+                method = RisingStonesHttpMethod.Put,
+                query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                headers = headers,
+                body = encodedBody,
+                contentType = RisingStonesFormEncoding.JsonContentType,
+            )
+        }
+    }
+
+    override suspend fun deletePost(id: Int): Unit =
+        authenticatedWrite<MutationResponse, Unit>("api/home/posts/deletePosts", RisingStonesCapability.ForumWrite, { }) { headers ->
+            RisingStonesApiRequest.jsonDelete(
+                path = "api/home/posts/deletePosts",
+                body = buildJsonObject { put("posts_id", id.toString()) },
+                query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                headers = headers,
+                json = json,
+            )
+        }
+
+    override suspend fun fetchCurrentCommunityLevel(): Int {
+        val payload = readAccountJson("api/home/userInfo/getUserInfo").verified().data as? JsonObject
+            ?: throw OfficialForumException.MissingPayload
+        val experienceElement = payload["experience"]
+        val experienceText = when (experienceElement) {
+            is JsonPrimitive -> experienceElement.contentOrNull
+            else -> null
+        }
+        return RisingStonesCommunityLevel.levelForExperience(experienceText)
+            ?: throw OfficialForumException.MissingPayload
+    }
+
+    private fun dedupedMentions(mentions: List<OfficialForumCommentMention>): List<OfficialForumCommentMention> {
+        val seen = HashSet<String>()
+        return mentions.filter { it.uuid.isCommentMentionIdentity() && it.name.isCommentMentionIdentity() && seen.add(it.uuid) }
+    }
+
+    private fun atInfoFormFields(mentions: List<OfficialForumCommentMention>): List<Pair<String, String>> =
+        dedupedMentions(mentions).flatMapIndexed { index, mention ->
+            listOf(
+                "atInfo[$index][uuid]" to mention.uuid,
+                "atInfo[$index][character_name]" to mention.name,
+            )
+        }
 
     private suspend fun requireMentionReadCapability() {
         currentCoroutineContext().ensureActive()
@@ -473,8 +732,13 @@ class OfficialForumApiService(
         else throw OfficialForumException.AuthenticationRequired
     }
 
-    private suspend fun readMentionCandidates(): MutationResponse = normalizeFinalAuthenticationFailure {
-        val path = "api/home/userRelation/followList"
+    private suspend fun readMentionCandidates(): MutationResponse =
+        readAccountJson("api/home/userRelation/followList", listOf(query("page", 1), query("limit", 5000)))
+
+    private suspend fun readAccountJson(
+        path: String,
+        queryItems: List<RisingStonesApiQueryItem> = emptyList(),
+    ): MutationResponse = normalizeFinalAuthenticationFailure(json) {
         requireMentionReadCapability()
         var authorizer = sessionProvider?.currentAuthorizer()
         requireMentionReadCapability()
@@ -490,7 +754,7 @@ class OfficialForumApiService(
                 client.execute(
                     RisingStonesApiRequest(
                         path,
-                        query = listOf(query("page", 1), query("limit", 5000)),
+                        query = queryItems.withTempSuid(),
                         headers = headers,
                     ),
                 ).also {
@@ -502,8 +766,8 @@ class OfficialForumApiService(
                 throw error
             } catch (error: Exception) {
                 requireMentionReadCapability()
-                val identityConflict = error.isHttpIdentityConflict()
-                if (!identityConflict && !error.isHttpAuthenticationFailure()) throw error
+                val identityConflict = error.isHttpIdentityConflict(json)
+                if (!identityConflict && !error.isHttpAuthenticationFailure(json)) throw error
                 authorizer = recoverMentionAuthorizer(identityConflict, attempt)
                 continue
             }
@@ -523,7 +787,7 @@ class OfficialForumApiService(
         path: String,
         query: List<RisingStonesApiQueryItem>,
         terminalCodes: Set<Int> = emptySet(),
-    ): T = normalizeFinalAuthenticationFailure {
+    ): T = normalizeFinalAuthenticationFailure(json) {
         getWithAuthentication<T>(path, query, terminalCodes)
     }
 
@@ -532,30 +796,31 @@ class OfficialForumApiService(
         query: List<RisingStonesApiQueryItem>,
         terminalCodes: Set<Int>,
     ): T {
+        val requestQuery = query.withTempSuid()
         val initialAuthorizer = sessionProvider?.currentAuthorizer()
         val initialHeaders = initialAuthorizer.headers(
             path = path,
             requirement = RisingStonesAuthenticationRequirement.Optional,
         )
         val initial = try {
-            client.execute(RisingStonesApiRequest(path, query = query, headers = initialHeaders))
+            client.execute(RisingStonesApiRequest(path, query = requestQuery, headers = initialHeaders))
         } catch (error: Exception) {
-            if (initialHeaders.isNotEmpty() && error.isHttpIdentityConflict()) {
+            if (initialHeaders.isNotEmpty() && error.isHttpIdentityConflict(json)) {
                 val reclaimed = identityConflictHandler?.awaitIdentityConflictResolution()
                     .headers(path, RisingStonesAuthenticationRequirement.Optional)
                     .takeIf(Map<String, String>::isNotEmpty)
                     ?: throw error
                 return json.decodeFromString(
-                    client.execute(RisingStonesApiRequest(path, query = query, headers = reclaimed))
+                    client.execute(RisingStonesApiRequest(path, query = requestQuery, headers = reclaimed))
                         .body.decodeToString(),
                 )
             }
-            if (initialHeaders.isEmpty() || !error.isHttpAuthenticationFailure()) throw error
+            if (initialHeaders.isEmpty() || !error.isHttpAuthenticationFailure(json)) throw error
             val refreshed = sessionProvider?.refreshAuthorizer()
                 .headers(path, RisingStonesAuthenticationRequirement.Optional)
                 .takeIf(Map<String, String>::isNotEmpty)
                 ?: throw error
-            client.execute(RisingStonesApiRequest(path, query = query, headers = refreshed))
+            client.execute(RisingStonesApiRequest(path, query = requestQuery, headers = refreshed))
         }
         var decoded = json.decodeFromString<T>(initial.body.decodeToString())
         if (initialHeaders.isNotEmpty() && decoded.isIdentityConflict()) {
@@ -564,7 +829,7 @@ class OfficialForumApiService(
                 .takeIf(Map<String, String>::isNotEmpty)
                 ?.let { reclaimed ->
                 decoded = json.decodeFromString(
-                    client.execute(RisingStonesApiRequest(path, query = query, headers = reclaimed))
+                    client.execute(RisingStonesApiRequest(path, query = requestQuery, headers = reclaimed))
                         .body.decodeToString(),
                 )
             }
@@ -577,7 +842,7 @@ class OfficialForumApiService(
                 .takeIf(Map<String, String>::isNotEmpty)
                 ?.let { refreshed ->
                 decoded = json.decodeFromString(
-                    client.execute(RisingStonesApiRequest(path, query = query, headers = refreshed))
+                    client.execute(RisingStonesApiRequest(path, query = requestQuery, headers = refreshed))
                         .body.decodeToString(),
                 )
             }
@@ -590,38 +855,34 @@ class OfficialForumApiService(
         fields: List<Pair<String, String>>,
         crossinline map: (T) -> R,
     ): R {
-        val body = fields.joinToString("&") { (name, value) ->
-            "${name.formEncoded()}=${value.formEncoded()}"
-        }.encodeToByteArray()
+        val requestFields = fields.withTempSuidField()
         return authenticatedWrite(path, RisingStonesCapability.ForumWrite, map) { headers ->
-            formRequest(path, body, headers)
+            RisingStonesApiRequest.formPost(
+                path = path,
+                query = listOf(query(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                fields = requestFields,
+                headers = headers,
+            )
         }
-    }
-
-    private fun formRequest(
-        path: String,
-        body: ByteArray,
-        headers: Map<String, String>,
-    ) = RisingStonesApiRequest(
-        path = path,
-        method = RisingStonesHttpMethod.Post,
-        query = listOf(query("tempsuid", temporarySessionId)),
-        headers = headers,
-        body = body,
-        contentType = "application/x-www-form-urlencoded; charset=utf-8",
-    )
-
-    private suspend inline fun <reified T : ApiResponse, R> formDelete(
-        path: String,
-        body: ByteArray,
-        crossinline map: (T) -> R,
-    ): R = authenticatedWrite(path, RisingStonesCapability.ForumWrite, map) { headers ->
-        formDeleteRequest(path, body, headers)
     }
 
     private suspend inline fun <reified T : ApiResponse, R> authenticatedWrite(
         path: String,
         capability: RisingStonesCapability,
+        crossinline map: (T) -> R,
+        request: (Map<String, String>) -> RisingStonesApiRequest,
+    ): R = authenticatedWriteWithUnconfirmed(
+        path = path,
+        capability = capability,
+        onSerializationError = { OfficialForumException.MissingPayload },
+        map = map,
+        request = request,
+    )
+
+    private suspend inline fun <reified T : ApiResponse, R> authenticatedWriteWithUnconfirmed(
+        path: String,
+        capability: RisingStonesCapability,
+        crossinline onSerializationError: () -> OfficialForumException,
         crossinline map: (T) -> R,
         request: (Map<String, String>) -> RisingStonesApiRequest,
     ): R {
@@ -638,19 +899,22 @@ class OfficialForumApiService(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (error.isHttpIdentityConflict()) throw OfficialForumException.IdentityConflict
-                if (error.isHttpAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
+                if (error.isHttpIdentityConflict(json)) throw OfficialForumException.IdentityConflict
+                if (error.isHttpAuthenticationFailure(json)) refreshAfterWriteAuthenticationFailure()
                 throw error
             }
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+                refreshAfterWriteAuthenticationFailure()
+            }
             if (response.statusCode !in 200..299) {
-                if (response.statusCode in setOf(401, 403)) refreshAfterWriteAuthenticationFailure()
                 throw RisingStonesHttpException.ServerResponse(response.statusCode, response.body)
             }
             val decoded = try {
                 json.decodeFromString<T>(response.body.decodeToString())
             } catch (_: SerializationException) {
-                throw OfficialForumException.MissingPayload
+                throw onSerializationError()
             }
+            if (decoded.isIdentityConflict()) throw OfficialForumException.IdentityConflict
             if (decoded.isAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
             decoded.verified()
             val result = map(decoded)
@@ -696,39 +960,26 @@ class OfficialForumApiService(
         throw OfficialForumException.AuthenticationRequired
     }
 
-    private fun formDeleteRequest(
-        path: String,
-        body: ByteArray,
-        headers: Map<String, String>,
-    ) = RisingStonesApiRequest(
-        path = path,
-        method = RisingStonesHttpMethod.Delete,
-        query = listOf(query("tempsuid", temporarySessionId)),
-        headers = headers,
-        body = body,
-        contentType = "application/x-www-form-urlencoded; charset=utf-8",
-    )
-
     private fun <T : ApiResponse> T.verified(): T {
-        if (RisingStonesResponsePolicy.accepts(code)) return this
-        if (code == 10105) throw OfficialForumException.IdentityConflict
+        if (RisingStonesResponsePolicy.isStrictSuccess(code)) return this
+        if (isIdentityConflict()) throw OfficialForumException.IdentityConflict
         if (isAuthenticationFailure()) throw OfficialForumException.AuthenticationRequired
         throw OfficialForumException.Business(code, message)
     }
 
     private companion object {
-        val temporarySessionId: String = UUID.randomUUID().toString()
-        const val MaximumCommentImageBytes = 21 * 1024 * 1024
+        const val MaximumCommentImageBytes = 20 * 1024 * 1024
         const val SearchEmptyResultCode = 10003
+        val updateJson = Json { encodeDefaults = true; explicitNulls = false }
     }
 }
 
-private inline fun <T> normalizeFinalAuthenticationFailure(block: () -> T): T = try {
+private inline fun <T> normalizeFinalAuthenticationFailure(json: Json, block: () -> T): T = try {
     block()
 } catch (error: CancellationException) {
     throw error
 } catch (error: Exception) {
-    if (!error.isHttpIdentityConflict() && error.isHttpAuthenticationFailure()) {
+    if (!error.isHttpIdentityConflict(json) && error.isHttpAuthenticationFailure(json)) {
         throw OfficialForumException.AuthenticationRequired
     }
     throw error
@@ -756,8 +1007,6 @@ private suspend fun RisingStonesRequestAuthorizer?.headers(
 
 private fun query(name: String, value: Any) = RisingStonesApiQueryItem(name, value.toString())
 
-private fun String.formEncoded(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.name())
-
 private fun JsonObject.mentionString(name: String): String? =
     (get(name) as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.contentOrNull
 
@@ -766,45 +1015,17 @@ private fun String.isCommentMentionIdentity(): Boolean = isNotBlank() &&
 
 private interface ApiResponse { val code: Int?; val message: String? }
 
-private fun ApiResponse.isIdentityConflict(): Boolean = code == 10105
+private fun ApiResponse.isIdentityConflict(): Boolean =
+    RisingStonesIdentityConflictDetector.isIdentityConflict(code)
 
-private fun ApiResponse.isAuthenticationFailure(): Boolean {
-    if (RisingStonesResponsePolicy.accepts(code) || code == 10105) return false
-    if (code in setOf(401, 403, 10003, 10004, 10005)) return true
-    val normalized = message?.lowercase().orEmpty()
-    return listOf(
-        "未登录", "登录失效", "登录过期", "授权失效", "凭据失效", "token失效",
-        "token expired", "unauthorized", "not logged", "login expired", "session expired",
-    ).any(normalized::contains)
-}
+private fun ApiResponse.isAuthenticationFailure(): Boolean =
+    RisingStonesAuthFailureDetector.isAuthenticationFailure(code, message)
 
-private fun Throwable.isHttpAuthenticationFailure(): Boolean {
-    var current: Throwable? = this
-    while (current != null) {
-        if (current is RisingStonesHttpException.ServerResponse &&
-            current.statusCode in setOf(401, 403)
-        ) return true
-        current = current.cause
-    }
-    return false
-}
+private fun Throwable.isHttpAuthenticationFailure(json: Json): Boolean =
+    RisingStonesAuthFailureDetector.isAuthenticationFailure(this, json)
 
-private fun Throwable.isHttpIdentityConflict(): Boolean {
-    var current: Throwable? = this
-    while (current != null) {
-        if (current is RisingStonesHttpException.ServerResponse) {
-            val code = runCatching {
-                Json.parseToJsonElement(current.responseBody.decodeToString())
-                    .jsonObject["code"]?.jsonPrimitive?.let { value ->
-                        value.intOrNull ?: value.contentOrNull?.toIntOrNull()
-                    }
-            }.getOrNull()
-            if (code == 10105) return true
-        }
-        current = current.cause
-    }
-    return false
-}
+private fun Throwable.isHttpIdentityConflict(json: Json): Boolean =
+    RisingStonesIdentityConflictDetector.isIdentityConflict(this, json)
 
 @Serializable
 private data class PartListResponse(
@@ -916,10 +1137,13 @@ private data class VoteSubmitOption(
 private data class PartDto(
     val id: JsonElement = JsonNull,
     val name: String? = null,
+    @SerialName("parent_id") val parentId: JsonElement = JsonNull,
     val status: JsonElement = JsonNull,
     val weight: JsonElement = JsonNull,
     val children: List<PartDto> = emptyList(),
 ) {
+    val isVisible: Boolean get() = (status.intValue ?: 1) == 1 && id.intValue != null
+
     fun domain(): OfficialForumPartFilter? {
         if ((status.intValue ?: 1) != 1) return null
         return OfficialForumPartFilter(
@@ -933,6 +1157,29 @@ private data class PartDto(
 private fun List<PartDto>.categories(): List<OfficialForumCategory> = mapNotNull { dto ->
     dto.domain()?.let { OfficialForumCategory(it, dto.children.categories()) }
 }.sortedWith(compareByDescending<OfficialForumCategory> { it.part.weight }.thenBy { it.part.id })
+
+private fun List<PartDto>.guidePartTree(): List<OfficialForumGuidePart> {
+    val visible = filter { it.isVisible }
+    val topLevel = visible.filter { (it.parentId.intValue ?: 0) == 0 }
+    val flatChildren = visible.filter { (it.parentId.intValue ?: 0) != 0 }
+        .groupBy { it.parentId.intValue ?: 0 }
+    fun sortByWeight(rows: List<PartDto>): List<PartDto> = rows.sortedWith(
+        compareByDescending<PartDto> { it.weight.intValue ?: 0 }
+            .thenBy { it.id.intValue ?: 0 },
+    )
+    return sortByWeight(topLevel).mapNotNull { parent ->
+        val parentId = parent.id.intValue ?: return@mapNotNull null
+        val seen = HashSet<Int>()
+        val children = sortByWeight(
+            parent.children.filter { it.isVisible } + flatChildren[parentId].orEmpty(),
+        ).mapNotNull { child ->
+            val childId = child.id.intValue ?: return@mapNotNull null
+            if (!seen.add(childId)) return@mapNotNull null
+            OfficialForumGuidePart(childId, child.name.nonEmpty() ?: "未命名分区")
+        }
+        OfficialForumGuidePart(parentId, parent.name.nonEmpty() ?: "未命名分区", children)
+    }
+}
 
 @Serializable
 private data class PostListPayload(
@@ -973,6 +1220,7 @@ private data class PostRowDto(
     @SerialName("read_count") val readCount: JsonElement = JsonNull,
     @SerialName("is_top") val isTop: JsonElement = JsonNull,
     @SerialName("is_refine") val isRefine: JsonElement = JsonNull,
+    @SerialName("is_spoiler") val isSpoiler: JsonElement = JsonNull,
 ) {
     fun domain(): OfficialForumPostSummary? = OfficialForumPostSummary(
         id = postsId.intValue ?: return null,
@@ -989,6 +1237,7 @@ private data class PostRowDto(
         readCount = readCount.intValue ?: 0,
         isTop = isTop.intValue == 1,
         isRefined = isRefine.intValue == 1,
+        isSpoiler = isSpoiler.intValue == 1,
     )
 
     private fun author() = OfficialForumAuthor(
@@ -1033,6 +1282,12 @@ private data class PostDetailDto(
     @SerialName("voteInfo") val voteInfo: List<VoteOptionDto>? = null,
     @SerialName("vote_info") val legacyVoteInfo: List<VoteOptionDto>? = null,
     @SerialName("vote_total_user") val voteTotalUser: JsonElement = JsonNull,
+    val type: JsonElement = JsonNull,
+    @SerialName("part_id") val partId: JsonElement = JsonNull,
+    @SerialName("is_share") val isShare: JsonElement = JsonNull,
+    val scope: JsonElement = JsonNull,
+    @SerialName("has_vote") val hasVote: JsonElement = JsonNull,
+    @SerialName("is_spoiler") val isSpoiler: JsonElement = JsonNull,
 ) {
     fun domain(): OfficialForumPostDetail? {
         val resolvedContentInfo = contentInfo ?: legacyContentInfo
@@ -1041,6 +1296,18 @@ private data class PostDetailDto(
         val contentImages = OfficialForumHtml.imageUrls(content)
             .ifEmpty { OfficialForumHtml.imageUrls(coverPic) }
         val bodySegments = OfficialForumHtml.richSegments(content)
+        val editSource = OfficialForumPostEditSource(
+            contentKind = type.intValue?.let { v ->
+                OfficialForumContentKind.entries.firstOrNull { it.wireValue == v }
+            },
+            updatedAt = updatedAt.orEmpty(),
+            partId = partId.intValue ?: resolvedPartInfo?.id.intValue,
+            isShared = isShare.intValue == 1,
+            visibility = scope.intValue?.toString()?.let(OfficialForumDynamicVisibility::fromWireValue),
+            hasVote = hasVote.intValue == 1,
+            coverPic = coverPic.orEmpty(),
+            isSpoiler = isSpoiler.intValue == 1,
+        )
         return OfficialForumPostDetail(
             id = id.intValue ?: return null,
             title = title.nonEmpty() ?: "未命名主题",
@@ -1068,6 +1335,9 @@ private data class PostDetailDto(
             ipLocation = ipLocation,
             isTop = isTop.intValue == 1,
             isRefined = isRefine.intValue == 1,
+            editSource = editSource,
+            isVoteHidden = hasVote.intValue == 0,
+            isSpoiler = isSpoiler.intValue == 1,
         )
     }
 
@@ -1094,10 +1364,17 @@ private data class PostDetailDto(
             val options = pairs.mapNotNull { it.first.domain() }.sortedBy { it.optionId }
             if (options.isEmpty()) return@mapNotNull null
             OfficialForumPostVote(
-                voteId, pairs.first().second, metadata.voteType.intValue ?: 1,
-                metadata.minMutiChoice.intValue, metadata.maxMutiChoice.intValue,
-                metadata.levelRequire.intValue ?: 0, metadata.endDate.nonEmpty(),
-                voteTotalUser.intValue ?: 0, options,
+                voteId,
+                pairs.first().second,
+                metadata.voteType.intValue ?: 1,
+                metadata.minMutiChoice.intValue,
+                metadata.maxMutiChoice.intValue,
+                metadata.levelRequire.intValue ?: 0,
+                metadata.endDate.nonEmpty(),
+                voteTotalUser.intValue ?: 0,
+                options,
+                metadata.optionType.intValue
+                    ?: if ((metadata.maxMutiChoice.intValue ?: 1) > 1) 2 else 1,
             )
         }
 }
@@ -1243,13 +1520,144 @@ private fun inferredTotal(reported: Int?, rows: Int, page: Int, limit: Int): Int
         if (rows >= limit.coerceAtLeast(1)) loaded + 1 else loaded
     }
 
-private fun OfficialForumContentKind.searchType(field: OfficialForumSearchField): Int = when (this) {
-    OfficialForumContentKind.Post -> when (field) {
-        OfficialForumSearchField.Title -> 1
-        OfficialForumSearchField.Body -> 2
-    }
-    OfficialForumContentKind.Guide -> when (field) {
-        OfficialForumSearchField.Title -> 3
-        OfficialForumSearchField.Body -> 4
+private fun OfficialForumContentKind.searchType(
+    @Suppress("UNUSED_PARAMETER") field: OfficialForumSearchField,
+): Int = wireValue
+
+@Serializable
+private data class PostCreateResponse(
+    override val code: Int? = null,
+    @SerialName("msg") override val message: String? = null,
+    val data: PostCreatePayload? = null,
+) : ApiResponse
+
+@Serializable
+private data class PostCreatePayload(
+    val id: JsonElement = JsonNull,
+)
+
+@Serializable
+private data class PostUpdateBody(
+    val id: Int,
+    @SerialName("updated_at") val updatedAt: String,
+    val atInfo: List<AtInfoBody>,
+    val type: Int,
+    @SerialName("part_id") val partId: String,
+    val title: String,
+    @SerialName("is_share") val isShare: Int,
+    val content: String,
+    val scope: Int,
+    @SerialName("cover_pic") val coverPic: String,
+    @SerialName("has_vote") val hasVote: Int? = null,
+    @SerialName("is_spoiler") val isSpoiler: Int,
+)
+
+@Serializable
+private data class AtInfoBody(
+    val uuid: String,
+    @SerialName("character_name") val characterName: String,
+)
+
+@Serializable
+private data class LocatedCommentResponse(
+    override val code: Int? = null,
+    @SerialName("msg") override val message: String? = null,
+    val data: JsonElement = JsonNull,
+) : ApiResponse
+
+@Serializable
+private data class LocatedCommentDto(
+    @SerialName("posts_comment_id") val postsCommentId: JsonElement = JsonNull,
+    @SerialName("comment_uuid") val commentUuid: String? = null,
+    @SerialName("from_avatar") val fromAvatar: String? = null,
+    @SerialName("mask_content") val maskContent: String? = null,
+    @SerialName("comment_pic") val commentPic: String? = null,
+    @SerialName("character_name") val characterName: String? = null,
+    @SerialName("area_name") val areaName: String? = null,
+    @SerialName("group_name") val groupName: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("posts_id") val postsId: JsonElement = JsonNull,
+    @SerialName("like_count") val likeCount: JsonElement = JsonNull,
+    @SerialName("root_parent") val rootParent: JsonElement = JsonNull,
+    @SerialName("parent_id") val parentId: JsonElement = JsonNull,
+    @SerialName("is_like") val isLike: JsonElement = JsonNull,
+    @SerialName("is_mine") val isMine: JsonElement = JsonNull,
+    @SerialName("is_posts_author") val isPostsAuthor: JsonElement = JsonNull,
+    @SerialName("admin_tag") val adminTag: JsonElement = JsonNull,
+    @SerialName("ip_location") val ipLocation: String? = null,
+    @SerialName("to_cname") val toCname: String? = null,
+) {
+    fun domain(): OfficialForumLocatedComment? {
+        val commentId = postsCommentId.intValue ?: return null
+        val content = maskContent.orEmpty()
+        val comment = OfficialForumComment(
+            id = commentId,
+            author = OfficialForumAuthor(
+                uuid = commentUuid.orEmpty(),
+                characterName = characterName.nonEmpty() ?: "未知冒险者",
+                areaName = areaName.orEmpty(),
+                groupName = groupName.orEmpty(),
+                avatarUrl = fromAvatar.remoteUrl(),
+                adminTag = adminTag.intValue ?: 0,
+            ),
+            replyToAuthorName = toCname.nonEmpty(),
+            bodyText = OfficialForumHtml.plainText(content),
+            bodySegments = OfficialForumHtml.richSegments(content),
+            imageUrls = (
+                OfficialForumHtml.imageUrls(content) + OfficialForumHtml.imageUrls(commentPic)
+                ).distinct(),
+            createdAt = createdAt.risingStonesInstant(),
+            ipLocation = ipLocation,
+            likeCount = likeCount.intValue ?: 0,
+            isLiked = isLike.intValue == 1,
+            childCount = 0,
+            isPostAuthor = isPostsAuthor.intValue == 1,
+            isMine = isMine.intValue == 1,
+        )
+        val root = rootParent.intValue
+        return OfficialForumLocatedComment(
+            comment = comment,
+            postId = postsId.intValue,
+            rootId = root?.takeIf { it != 0 && it != commentId },
+        )
     }
 }
+
+@Serializable
+private data class UserSearchResponse(
+    override val code: Int? = null,
+    @SerialName("msg") override val message: String? = null,
+    val data: List<UserSearchDto>? = null,
+) : ApiResponse
+
+@Serializable
+private data class UserSearchDto(
+    val uuid: JsonElement = JsonNull,
+    @SerialName("character_name") val characterName: JsonElement = JsonNull,
+    @SerialName("area_name") val areaName: JsonElement = JsonNull,
+    @SerialName("group_name") val groupName: JsonElement = JsonNull,
+    val avatar: JsonElement = JsonNull,
+    val profile: JsonElement = JsonNull,
+    val relation: JsonElement = JsonNull,
+    @SerialName("recommend_type") val recommendType: JsonElement = JsonNull,
+    val fansNum: JsonElement = JsonNull,
+) {
+    fun domain(): OfficialForumUserSummary? {
+        val id = uuid.meaningfulText ?: return null
+        return OfficialForumUserSummary(
+            uuid = id,
+            characterName = characterName.meaningfulText.orEmpty(),
+            areaName = areaName.meaningfulText.orEmpty(),
+            groupName = groupName.meaningfulText.orEmpty(),
+            avatarUrl = avatar.meaningfulText.remoteUrl(),
+            bio = profile.meaningfulText,
+            relation = relation.meaningfulText?.toIntOrNull(),
+            recommendation = recommendType.meaningfulText,
+            followerCount = fansNum.meaningfulText?.toIntOrNull(),
+        )
+    }
+}
+
+private val JsonElement?.meaningfulText: String?
+    get() = (this as? JsonPrimitive)?.contentOrNull?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.all { ch -> ch == '*' } }

@@ -56,14 +56,116 @@ internal object OfficialForumHtml {
     private val sourceNewlineRegex = Regex("""\r\n?|\n""")
     private val tagNameRegex = Regex("""^</?([A-Za-z][A-Za-z0-9]*)""")
 
+    private const val SpoilerStartMarker = '\uE002'
+    private const val SpoilerEndMarker = '\uE003'
+
     fun plainText(html: String): String = normalizedContent(html, rich = false)
         .filterIsInstance<OfficialForumRichTextSegment.Text>().joinToString("") { it.value }
 
-    fun richSegments(html: String): List<OfficialForumRichTextSegment> = buildList {
-        normalizedContent(html, rich = true).forEach { segment ->
-            if (segment is OfficialForumRichTextSegment.Text) appendLinkedText(segment.value, this)
-            else add(segment)
+    fun spoilerMaskedPlainText(html: String): String =
+        top.cxmeow.risingstones.core.community.RisingStonesSpoilerText.maskSpoilerPlainText(html)
+
+    fun richSegments(html: String): List<OfficialForumRichTextSegment> {
+        val marked = markSpoilerSpans(html)
+        val raw = buildList {
+            normalizedContent(marked, rich = true).forEach { segment ->
+                if (segment is OfficialForumRichTextSegment.Text) appendLinkedText(segment.value, this)
+                else add(segment)
+            }
         }
+        return splitSpoilerMarkers(raw)
+    }
+
+    private fun markSpoilerSpans(html: String): String {
+        val cleaned = html.filter { it != SpoilerStartMarker && it != SpoilerEndMarker }
+        if (!cleaned.contains("spoiler", ignoreCase = true)) return cleaned
+        val tags = spanTagRegex.findAll(cleaned).toList()
+        if (tags.isEmpty()) return cleaned
+        val result = StringBuilder(cleaned.length + 16)
+        var cursor = 0
+        var depth = 0
+        for (tag in tags) {
+            if (tag.range.first < cursor) continue
+            val isClosing = tag.value.startsWith("</")
+            val isSelfClosing = !isClosing && tag.value.endsWith("/>")
+            if (depth == 0) {
+                if (isClosing || isSelfClosing || !isSpoilerSpanTag(tag.value)) continue
+                depth = 1
+                result.append(cleaned, cursor, tag.range.last + 1)
+                result.append(SpoilerStartMarker)
+                cursor = tag.range.last + 1
+            } else if (!isSelfClosing) {
+                depth += if (isClosing) -1 else 1
+                if (depth == 0) {
+                    result.append(cleaned, cursor, tag.range.first)
+                    result.append(SpoilerEndMarker)
+                    cursor = tag.range.first
+                }
+            }
+        }
+        result.append(cleaned, cursor, cleaned.length)
+        if (depth > 0) result.append(SpoilerEndMarker)
+        return result.toString()
+    }
+
+    private fun isSpoilerSpanTag(tag: String): Boolean {
+        val classValue = Regex(
+            """\bclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""",
+            RegexOption.IGNORE_CASE,
+        ).find(tag)?.let { m -> m.groupValues[1].ifEmpty { m.groupValues[2].ifEmpty { m.groupValues[3] } } }
+            ?: return false
+        return classValue.split(Regex("""\s+""")).any { it.equals("spoiler", ignoreCase = true) }
+    }
+
+    private fun splitSpoilerMarkers(
+        segments: List<OfficialForumRichTextSegment>,
+    ): List<OfficialForumRichTextSegment> {
+        if (segments.none { it is OfficialForumRichTextSegment.Text && (SpoilerStartMarker in it.value || SpoilerEndMarker in it.value) }) {
+            return segments
+        }
+        val result = mutableListOf<OfficialForumRichTextSegment>()
+        var currentSpoilerId: Int? = null
+        var nextSpoilerId = 1
+        for (segment in segments) {
+            when (segment) {
+                is OfficialForumRichTextSegment.Text -> {
+                    var cursor = 0
+                    val value = segment.value
+                    for (i in value.indices) {
+                        val ch = value[i]
+                        if (ch == SpoilerStartMarker || ch == SpoilerEndMarker) {
+                            if (i > cursor) {
+                                result += OfficialForumRichTextSegment.Text(
+                                    value.substring(cursor, i),
+                                    spoilerId = currentSpoilerId,
+                                )
+                            }
+                            if (ch == SpoilerStartMarker) {
+                                if (currentSpoilerId == null) currentSpoilerId = nextSpoilerId++
+                            } else {
+                                currentSpoilerId = null
+                            }
+                            cursor = i + 1
+                        }
+                    }
+                    if (cursor < value.length) {
+                        result += OfficialForumRichTextSegment.Text(
+                            value.substring(cursor),
+                            spoilerId = currentSpoilerId,
+                        )
+                    }
+                }
+                is OfficialForumRichTextSegment.Emoji ->
+                    result += segment.copy(spoilerId = currentSpoilerId)
+                is OfficialForumRichTextSegment.Link ->
+                    result += segment.copy(spoilerId = currentSpoilerId)
+                is OfficialForumRichTextSegment.Mention ->
+                    result += segment.copy(spoilerId = currentSpoilerId)
+                is OfficialForumRichTextSegment.Image ->
+                    result += segment.copy(spoilerId = currentSpoilerId)
+            }
+        }
+        return result
     }
 
     private data class FlowToken(val start: Int, val end: Int, val value: String, val mention: OfficialForumRichTextSegment.Mention? = null)
@@ -335,6 +437,8 @@ internal object OfficialForumHtml {
             result += OfficialForumRichTextSegment.Text(it)
         }
     }
+
+    internal fun decodeHtmlEntities(value: String): String = decodeEntities(value)
 
     private fun decodeEntities(value: String): String = entityRegex.replace(value) { match ->
         val entity = match.groupValues[1]

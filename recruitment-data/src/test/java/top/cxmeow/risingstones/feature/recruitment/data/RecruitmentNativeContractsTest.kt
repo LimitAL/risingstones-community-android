@@ -19,13 +19,13 @@ import top.cxmeow.risingstones.network.*
 class RecruitmentNativeContractsTest {
     @Test fun authorRichCommunityReadsReuseTheirOriginalPayloadAndEligibility() = runBlocking {
         val transport = NativeRecruitmentTransport().apply {
-            responses["recruitNeList"] = envelope("""{"count":2,"rows":[{"id":11,"character_name":"Same","uuid":"publisher"},{"id":12,"character_name":"Same","uuid":12}]}""")
+            responses["recruitNeList"] = envelope("""{"count":2,"rows":[{"id":11,"character_name":"Same","uuid":"publisher"},{"id":12,"character_name":"Same","uuid":12},{"id":13,"character_name":"Nested","userInfo":{"uuid":"nested-publisher"}}]}""")
             responses["getNeDetail"] = envelope("""{"id":11,"character_name":"Same","uuid":"publisher"}""")
         }
         val service: RecruitmentAuthorService = transport.service()
         val list = service.fetchCommunityRecruitmentsWithAuthors(CommunityRecruitmentQuery(CommunityRecruitmentKind.Beginner))
-        assertTrue(list.authorUuids.isEmpty())
-        assertEquals(2, list.page.items.size)
+        assertEquals(mapOf(11 to "publisher", 13 to "nested-publisher"), list.authorUuids)
+        assertEquals(3, list.page.items.size)
         val detail = service.fetchCommunityDetailWithAuthor(11, CommunityRecruitmentKind.Beginner)
         assertEquals("publisher", detail.authorUuid)
         assertNull(detail.interaction.isCurrentUserAuthor)
@@ -180,7 +180,7 @@ class RecruitmentNativeContractsTest {
             "getRecruitRpScoreListByRpId" to { it.fetchRolePlayRating(42) },
         )
         for ((path, action) in actions) {
-            val broken = NativeRecruitmentTransport().apply { responses[path] = """{"code":10002,"data":null}""" }
+            val broken = NativeRecruitmentTransport().apply { responses[path] = """{"code":10000,"data":null}""" }
             assertThrows(DutyRecruitmentException.MissingPayload::class.java) { runBlocking { action(broken.service()) } }
         }
         for (rows in listOf("{}", "{\"rows\":null}", "{\"rows\":{}}")) {
@@ -200,15 +200,15 @@ class RecruitmentNativeContractsTest {
     fun responseContactsAreOptionalInsideTheRequiredServerDataObject() = runBlocking {
         val contact = "QQ & + 中文=?"
         val missing = NativeRecruitmentTransport().apply {
-            responses["responseRecruitFb"] = envelope("null", 10002)
+            responses["responseRecruitFb"] = envelope("null", 10000)
         }
         assertThrows(DutyRecruitmentException.MissingPayload::class.java) {
             runBlocking { missing.service(writer()).respondToDutyRecruitment(42, contact) }
         }
         for (payload in listOf("{}", "{\"recruit_contact_info\":null}", "{\"recruit_contact_info\":7}")) {
             val transport = NativeRecruitmentTransport().apply {
-                responses["responseRecruitFb"] = envelope(payload, 10002)
-                responses["responseNoviceEntertain"] = envelope(payload, 10002)
+                responses["responseRecruitFb"] = envelope(payload, 10000)
+                responses["responseNoviceEntertain"] = envelope(payload, 10000)
             }
             val session = NativeRecruitmentSession(setOf(RisingStonesCapability.RecruitmentWrite))
             val service = transport.service(session)
@@ -218,7 +218,7 @@ class RecruitmentNativeContractsTest {
             assertEquals(0, session.refreshes)
             for (request in transport.requests) {
                 assertEquals(RisingStonesHttpMethod.Post, request.method)
-                assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+                assertEquals("application/x-www-form-urlencoded; charset=UTF-8", request.contentType)
                 assertEquals(contact, request.form()["contact_info"])
             }
         }
@@ -229,14 +229,14 @@ class RecruitmentNativeContractsTest {
     }
 
     @Test
-    fun reviewLikeSendsTypeTwoAndReturnsTheSignedDeltaWithoutReplaying() = runBlocking {
-        for (delta in listOf(1, -1)) {
-            val transport = NativeRecruitmentTransport().apply { responses["rpCommentlike"] = envelope("\"$delta\"", 10002) }
+    fun reviewLikeOmitsTypeAndAcceptsAnyIntWithoutReplaying() = runBlocking {
+        for (delta in listOf(1, -1, 0, 42)) {
+            val transport = NativeRecruitmentTransport().apply { responses["rpCommentlike"] = envelope("\"$delta\"", 10000) }
             val session = writer()
             assertEquals(delta, transport.service(session).likeRolePlayReview("9"))
             val request = transport.requests.single()
             assertEquals(RisingStonesHttpMethod.Post, request.method)
-            assertEquals(mapOf("id" to "9", "type" to "2", "tempsuid" to "fixture-session"), request.form())
+            assertEquals(mapOf("id" to "9", "tempsuid" to "fixture-session"), request.form())
             assertEquals(0, session.refreshes)
         }
     }
@@ -289,7 +289,8 @@ class RecruitmentNativeContractsTest {
             assertEquals(listOf("getRecruitFbDetail", "getCharacterBindInfo", "getNeDetail", "getCharacterBindInfo"), transport.paths())
             for (request in transport.requests.filter { it.url.toHttpUrl().pathSegments.last() == "getCharacterBindInfo" }) {
                 assertEquals(RisingStonesHttpMethod.Get, request.method)
-                assertEquals("1", request.url.toHttpUrl().queryParameter("platform"))
+                assertEquals("2", request.url.toHttpUrl().queryParameter("platform"))
+                assertEquals("fixture-session", request.url.toHttpUrl().queryParameter("tempsuid"))
                 assertEquals("fixture-agent", request.headers["User-Agent"])
             }
             assertTrue(writerSession.contexts.filter { it.path.endsWith("getCharacterBindInfo") }.all {

@@ -45,12 +45,20 @@ class RecruitmentActionVerificationTest {
     }
 
     @Test fun firstEligibleUnlikeAcceptsTheSignedPayloadAndCompletesOnce() = runBlocking {
-        val fixture = Fixture("""{"code":10002,"data":"-1"}""")
+        val fixture = Fixture("""{"code":10000,"data":"-1"}""")
         assertEquals(-1, fixture.service.likeRolePlayReview("review-1"))
         assertEquals(1, fixture.requests.size)
         assertEquals(1, fixture.provider.completed)
         assertEquals(1, fixture.provider.closed)
         assertEquals("api/home/recruit/rpCommentlike", fixture.provider.context?.path)
+
+        val rejectedFixture = Fixture("""{"code":10002,"msg":"rejected","data":"-1"}""")
+        val error = assertThrows(DutyRecruitmentException.Business::class.java) {
+            runBlocking { rejectedFixture.service.likeRolePlayReview("review-1") }
+        }
+        assertEquals(10002, error.code)
+        assertEquals(0, rejectedFixture.provider.completed)
+        assertEquals(1, rejectedFixture.provider.closed)
     }
 
     @Test fun firstEligibleResponseWithoutOptionalContactStillCompletesAndIsNotReplayed() = runBlocking {

@@ -38,14 +38,15 @@ class OfficialForumImageUploadTest {
     }
 
     @Test
-    fun defaultChannelAcceptsSafeReturnedDirectoriesAndAlwaysUsesTheOfficialObjectHost() = runBlocking {
+    fun postsChannelAcceptsSafeReturnedDirectoriesAndAlwaysUsesTheOfficialObjectHost() = runBlocking {
         for (directory in listOf("default/20260918/fixture", "posts/fixture", "media-v2/draft_1.assets")) {
             val transport = UploadTransport().apply { keyDir = directory }
             val bytes = byteArrayOf(1, 2, 3)
             val result = service(transport).uploadCommentImage(OfficialForumCommentImageUpload(bytes, "image/png"))
             assertEquals(2, transport.requests.size)
             val token = transport.requests.first()
-            assertEquals("default", token.url.toHttpUrl().queryParameter("channel"))
+            assertEquals("posts", token.url.toHttpUrl().queryParameter("channel"))
+            assertFalse(token.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
             assertEquals("fixture-paired-agent", token.headers["User-Agent"])
             val put = transport.requests.last()
             val url = put.url.toHttpUrl()
@@ -83,12 +84,23 @@ class OfficialForumImageUploadTest {
     @Test
     fun invalidCredentialLifetimesAreRejectedBeforePut() {
         val now = Instant.now().epochSecond
-        for ((start, expiry) in listOf(now + 300 to now + 600, now - 600 to now - 1, now to now - 1, 0L to now + 600)) {
+        for ((start, expiry) in listOf(0L to now + 600, -1L to now + 600, now to now, now to now - 1)) {
             val transport = UploadTransport().apply { startTime = start; expiredTime = expiry }
             assertThrows(OfficialForumException.ImageUploadFailed::class.java) {
                 runBlocking { service(transport).uploadCommentImage(image()) }
             }
             assertEquals(1, transport.requests.size)
+        }
+    }
+
+    @Test
+    fun deviceClockSkewDoesNotRejectValidStsWindow() {
+        val now = Instant.now().epochSecond
+        for ((start, expiry) in listOf(now + 300 to now + 600, now - 600 to now - 1)) {
+            val transport = UploadTransport().apply { startTime = start; expiredTime = expiry }
+            val url = runBlocking { service(transport).uploadCommentImage(image()) }
+            assertTrue(url.startsWith("https://ff14risingstones.gcloud.com.cn/default/fixture/"))
+            assertEquals(2, transport.requests.size)
         }
     }
 
@@ -113,7 +125,7 @@ class OfficialForumImageUploadTest {
         val transport = UploadTransport()
         val images = listOf(
             OfficialForumCommentImageUpload(byteArrayOf(), "image/png"),
-            OfficialForumCommentImageUpload(ByteArray(21 * 1024 * 1024 + 1), "image/jpeg"),
+            OfficialForumCommentImageUpload(ByteArray(20 * 1024 * 1024 + 1), "image/jpeg"),
         ) + listOf("image/gif", "image/webp", "text/html", "image/png\r\nInjected: value").map {
             OfficialForumCommentImageUpload(byteArrayOf(1), it)
         }

@@ -23,6 +23,7 @@
     <string name="dynamic_origin_guide">轉發攻略</string>
     <string name="dynamic_origin_glamour">轉發幻化</string>
     <string name="dynamic_origin_recruitment">轉發招募</string>
+    <string name="dynamic_origin_adventure_review">冒險點評</string>
     <string name="dynamic_unknown_author">社群成員</string>
     <string name="dynamic_open_author_profile">查看 %1$s 的社群主頁</string>
     <string name="dynamic_like">按讚</string>
@@ -47,7 +48,7 @@
     <string name="dynamic_delete_dynamic_message">這則動態將永久刪除。</string>
     <string name="dynamic_action_auth">工作階段已變更，草稿已清除。</string>
     <string name="dynamic_action_unavailable">目前無法執行此操作。</string>
-    <string name="dynamic_image_invalid">圖片不受支援、無法讀取或大於 22 MB。</string>
+    <string name="dynamic_image_invalid">圖片不受支援、無法讀取或大於 20 MiB。</string>
     <string name="dynamic_upload_failed">圖片上傳失敗，草稿已保留。</string>
     <string name="dynamic_action_failed">操作失敗，草稿已保留。</string>
     <string name="dynamic_comment_invalid">請輸入留言內容或選擇圖片。</string>
@@ -75,6 +76,10 @@
     <string name="dynamic_publish_move_earlier">向前移動</string>
     <string name="dynamic_publish_move_later">向後移動</string>
     <string name="dynamic_publish_content_required">請輸入文字或表情後再發佈。</string>
+    <string name="dynamic_publish_content_too_long">內容不能超過 1000 字。</string>
+    <string name="dynamic_spoiler_hidden">這則動態包含劇透內容。</string>
+    <string name="dynamic_spoiler_reveal">檢視內容</string>
+    <string name="dynamic_spoiler_inline_hint">劇透內容，點擊顯示或隱藏</string>
     <string name="dynamic_publish_too_many_images">最多可以選擇九張圖片。</string>
     <string name="dynamic_publish_hint">分享新鮮事…</string>
     <string name="dynamic_recruitment_relay_title">分享招募</string>

@@ -81,7 +81,15 @@ class DutyRecruitmentCreateContractTest {
             response("{\"code\":10003,\"data\":{\"field\":\"need_job\",\"msg\":\"Required\"}}")},s,catalog)
         val error=runCatching{api.create(DutyRecruitmentCreateDraft(f,false))}.exceptionOrNull() as DutyRecruitmentPublishRejected
         assertEquals(DutyPublishField.Needed,error.field);assertEquals("Required",error.message);assertEquals(1,calls)
-        assertTrue(runCatching{api.create(draft.copy(form=draft.form.copy(sharesToDynamics=true)))}.isFailure);assertEquals(1,calls)
+    }
+    @Test fun sharingToDynamicsSendsIsShare1AndVisibilityScope()=runBlocking {
+        val s=Session();var calls=0
+        val api=DutyRecruitmentCreateApiPublisher(client{r -> calls++
+            val fields=r.body!!.toString(Charsets.UTF_8).split('&').associate{val p=it.split('=',limit=2);URLDecoder.decode(p[0],"UTF-8") to URLDecoder.decode(p[1],"UTF-8")}
+            assertEquals("1",fields["is_share"]);assertEquals("3",fields["scope"])
+            response("{\"code\":10000,\"data\":902}")},s,catalog)
+        val sharingDraft=draft.copy(form=draft.form.copy(sharesToDynamics=true,visibility=DutyPublishVisibility.OnlyMe))
+        assertEquals(902,api.create(sharingDraft).recruitmentId);assertEquals(1,calls);assertEquals(1,s.completed)
     }
 
 }

@@ -123,14 +123,14 @@ class PersonalDataFrontlineApiTest {
     @Test fun decimalRangeIsValidatedBeforeDoubleRoundingCanConcealInvalidValues() = runTest {
         val result = fetch(PersonalDataFrontlineSection.Overview, """[{
             "data_time":"total","clear_time":"-1e-999","kda":-1e-999,"avg_kill":"-1e-999",
-            "win_rate":"1.0000000000000000000000001","kill_rank":"100.0000000000000000000001",
+            "win_rate":"100.0000000000000000000001","kill_rank":"100.0000000000000000000001",
             "heal_rank":"-1e-999"}]""") as PersonalDataFrontlineData.Overview
         val row = result.rows.single()
         assertNull(row.elapsedHours); assertNull(row.kda); assertNull(row.averages.kills)
         assertNull(row.winRate); assertNull(row.ranks.kills); assertNull(row.ranks.healing)
         val job = fetch(PersonalDataFrontlineSection.Jobs, """[{
             "data_time":"total","job_name":"Job","use_rate":"-1e-999",
-            "kda_rate":"1.0000000000000000000000001"}]""") as PersonalDataFrontlineData.Jobs
+            "kda_rate":"100.0000000000000000000001"}]""") as PersonalDataFrontlineData.Jobs
         assertNull(job.rows.single().useRate); assertNull(job.rows.single().kdaPercentile)
     }
 
@@ -191,11 +191,11 @@ class PersonalDataFrontlineApiTest {
                 "avg_kill":2,"avg_assist":3,"avg_dead":4,"avg_damage":12345.5,"avg_heal":4567.75,"avg_damaged":7890.25}]"""))
     }
 
-    @Test fun jobUnknownPeriodsAndOutOfRangeRatesDoNotAcquireTotalOrPercentageInterpretations() = runTest {
+    @Test fun jobUnknownPeriodsNormalizeRatesOverOneAndRejectOutOfRangeNumbers() = runTest {
         val result = fetch(PersonalDataFrontlineSection.Jobs, """[{
-            "data_time":"next","job_name":"Future job","times":1.5,"use_rate":25,"win_rate":84.5,"kda_rate":1.001,
+            "data_time":"next","job_name":"Future job","times":1.5,"use_rate":25,"win_rate":84.5,"kda_rate":100.1,
             "avg_damage":-1,"avg_heal":"Infinity","avg_damaged":1e999}]""") as PersonalDataFrontlineData.Jobs
-        assertEquals(FrontlineJobRecord(null, "Future job", null, null, null, null, null, null, null, FrontlineAverages()), result.rows.single())
+        assertEquals(FrontlineJobRecord(null, "Future job", null, 0.25, null, 0.845, null, null, null, FrontlineAverages()), result.rows.single())
     }
 
     @Test fun bestKindsAndDuplicatesKeepSourceOrderIncludingUnknownKinds() = runTest {
@@ -322,17 +322,25 @@ class PersonalDataFrontlineApiTest {
         assertEquals(1, session.refreshes)
         assertEquals(listOf("Fixture browser UA", "Fixture browser UA"), transport.requests.map { it.headers["User-Agent"] })
         val exhausted = FrontlineSession()
-        val retry = FrontlineTransport { _, count -> if (count == 1) frontlineEnvelope("{}", 401) else frontlineEnvelope("""{"code":10001}""") }
+        val retry = FrontlineTransport { _, count -> if (count == 1) frontlineEnvelope("{}", 401) else frontlineEnvelope("""{"code":10403,"msg":"请先登录"}""") }
         assertAuthentication { service(retry, exhausted).fetchFrontlineSection(PersonalDataFrontlineSection.Jobs) }
         assertEquals(1, exhausted.refreshes); assertEquals(2, retry.requests.size)
     }
 
-    @Test fun acceptedResponseCodeDoesNotRefreshButStillRequiresEachSectionsPayload() = runTest {
+    @Test fun strictSuccessRejects10002AndRequiresEachSectionsPayload() = runTest {
         val session = FrontlineSession()
-        val transport = FrontlineTransport { _, _ -> frontlineEnvelope("""{"code":10002,"msg":"未登录","data":[]}""") }
+        val transport = FrontlineTransport { _, _ -> frontlineEnvelope("""{"code":10000,"msg":"未登录","data":[]}""") }
         for ((section, expected) in frontlineEmptySections) assertEquals(expected, service(transport, session).fetchFrontlineSection(section))
         assertEquals(0, session.refreshes)
-        assertMissing { service(FrontlineTransport { _, _ -> frontlineEnvelope("""{"code":10002}""") }).fetchFrontlineSection(PersonalDataFrontlineSection.Maps) }
+        assertMissing { service(FrontlineTransport { _, _ -> frontlineEnvelope("""{"code":10000}""") }).fetchFrontlineSection(PersonalDataFrontlineSection.Maps) }
+        val rejected = service(FrontlineTransport { _, _ -> frontlineEnvelope("""{"code":10002,"msg":"未登录","data":[]}""") }, session)
+        try {
+            rejected.fetchFrontlineSection(PersonalDataFrontlineSection.Maps)
+            fail("10002 must be rejected")
+        } catch (error: PersonalDataException.Business) {
+            assertEquals(10002, error.code)
+        }
+        assertEquals(0, session.refreshes)
     }
 
     @Test fun businessAndHttpFailuresNeverExposeRawResponseTextOrTreatHttpFailureAsSuccess() = runTest {

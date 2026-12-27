@@ -6,3 +6,9 @@ data class GuildReadSnapshot(
     val board: String?, val sourceDate: String?, val emblemUrl: String? = null,
 )
 data class GuildReadPhoto(val photo: GuildPhotoSummary, val authorUuid: String?)
+
+data class GuildPhotoReadPage(
+    val page: GuildPage<GuildReadPhoto>,
+    val isGuildMember: Boolean = false,
+    val isGuildMaster: Boolean = false,
+)

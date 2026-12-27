@@ -56,9 +56,10 @@ data class GuildLabel(
     }
 }
 
-data class GuildActiveTimeRange(
+data class GuildActiveTimeRange @JvmOverloads constructor(
     val startHour: Int,
     val endHour: Int,
+    val isEnabled: Boolean = true,
 ) {
     init {
         require(startHour in 0..24)
@@ -66,16 +67,58 @@ data class GuildActiveTimeRange(
     }
 
     val officialValue: String
-        get() = "${startHour.toString().padStart(2, '0')}:00-${endHour.toString().padStart(2, '0')}:00"
+        get() = if (isEnabled) {
+            "${startHour.toString().padStart(2, '0')}:00-${endHour.toString().padStart(2, '0')}:00"
+        } else {
+            ""
+        }
+
+    fun copy(startHour: Int, endHour: Int): GuildActiveTimeRange =
+        GuildActiveTimeRange(startHour, endHour, isEnabled)
+
+    companion object {
+        val Disabled: GuildActiveTimeRange = GuildActiveTimeRange(19, 23, isEnabled = false)
+
+        fun cleared(): GuildActiveTimeRange = Disabled
+
+        fun parse(rawValue: String?): GuildActiveTimeRange {
+            val raw = rawValue?.trim()?.takeIf(String::isNotEmpty) ?: return Disabled
+            val parts = raw.split('-', limit = 2).map(String::trim)
+            if (parts.size != 2) return Disabled
+            val start = parseHour(parts[0]) ?: return Disabled
+            val end = parseHour(parts[1]) ?: return Disabled
+            return GuildActiveTimeRange(startHour = start, endHour = end, isEnabled = true)
+        }
+
+        private fun parseHour(text: String): Int? {
+            if (!text.endsWith(":00")) return null
+            val hourPart = text.removeSuffix(":00")
+            if (hourPart.length != 2 || !hourPart.all(Char::isDigit)) return null
+            return hourPart.toIntOrNull()?.takeIf { it in 0..24 }
+        }
+
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: GuildActiveTimeRange,
+            startHour: Int,
+            endHour: Int,
+            mask: Int,
+            marker: Any?,
+        ): GuildActiveTimeRange = source.copy(
+            startHour = if (mask and 1 != 0) source.startHour else startHour,
+            endHour = if (mask and 2 != 0) source.endHour else endHour,
+        )
+    }
 }
 
 enum class GuildImagePurpose(
     val officialChannel: String,
     val maximumSelectionCount: Int,
 ) {
-    Avatar("avatar", 1),
+    Avatar("guild", 1),
     Album("guild", 9),
-    Comment("default", 1),
+    Comment("guild", 1),
 }
 
 /** Owns an immutable copy of user-selected bytes. */
@@ -249,5 +292,30 @@ interface GuildActionService {
     suspend fun deletePhoto(
         scope: GuildActionScope,
         photoId: Int,
+    )
+}
+
+enum class GuildPhotoRelayScope(val wireValue: String) {
+    Public("1"),
+    MutualFollowers("2"),
+    OnlyMe("3"),
+}
+
+data class GuildPhotoRelayDraft(
+    val photoId: Int,
+    val contentHtml: String = "",
+    val scope: GuildPhotoRelayScope = GuildPhotoRelayScope.Public,
+    val mentions: List<GuildPhotoCommentMention> = emptyList(),
+) {
+    init {
+        require(photoId > 0)
+    }
+}
+
+/** Optional guild photo relay extension implemented by [GuildApiService]. */
+interface GuildPhotoRelayService {
+    suspend fun relayPhoto(
+        scope: GuildActionScope,
+        draft: GuildPhotoRelayDraft,
     )
 }

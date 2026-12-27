@@ -353,6 +353,11 @@ internal val displayedCapabilities = listOf(
     RisingStonesCapability.GuildImageUpload,
     RisingStonesCapability.DynamicWrite,
     RisingStonesCapability.DynamicImageUpload,
+    RisingStonesCapability.Settings,
+    RisingStonesCapability.Safety,
+    RisingStonesCapability.GlamourWrite,
+    RisingStonesCapability.AvatarImageUpload,
+    RisingStonesCapability.RecruitmentImageUpload,
 )
 
 @Composable
@@ -468,5 +473,11 @@ private fun RisingStonesCapability.displayName(): String = stringResource(
         RisingStonesCapability.GuildImageUpload -> R.string.rising_stones_capability_guild_image_upload
         RisingStonesCapability.DynamicWrite -> R.string.rising_stones_capability_dynamic_write
         RisingStonesCapability.DynamicImageUpload -> R.string.rising_stones_capability_dynamic_image_upload
+        RisingStonesCapability.Settings -> R.string.rising_stones_capability_settings
+        RisingStonesCapability.Safety -> R.string.rising_stones_capability_safety
+        RisingStonesCapability.GlamourWrite -> R.string.rising_stones_capability_glamour_write
+        RisingStonesCapability.AvatarImageUpload -> R.string.rising_stones_capability_avatar_image_upload
+        RisingStonesCapability.RecruitmentImageUpload ->
+            R.string.rising_stones_capability_recruitment_image_upload
     },
 )

@@ -1,5 +1,6 @@
 package top.cxmeow.risingstones.feature.personaldata.data
 
+import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
@@ -79,12 +80,19 @@ internal class PersonalDataReadingApiReader(private val reader: PersonalDataRequ
 internal fun personalDataRaceUsage(row: JsonObject): PersonalDataRaceUsage = PersonalDataRaceUsage(
     race = row.requiredName("race"),
     gender = row.requiredName("gender"),
-    proportion = row["continue_rate"].numberText()?.toBigDecimalOrNull()?.toDouble()
-        ?.takeIf { it.isFinite() && it in 0.0..1.0 },
+    proportion = row["continue_rate"].fraction(),
     days = row["continue_days"].nonNegativeLong(),
     isCurrent = row["now_rn"].nonNegativeLong() == 1L,
     isMostUsed = row["rate_rn"].nonNegativeLong() == 1L,
 )
+
+private fun JsonElement?.fraction(): Double? {
+    val decimal = numberText()?.toBigDecimalOrNull()?.takeIf {
+        it.signum() >= 0 && it <= BigDecimal.valueOf(100)
+    } ?: return null
+    val normalized = if (decimal > BigDecimal.ONE) decimal.movePointLeft(2) else decimal
+    return normalized.toDouble().takeIf { it.isFinite() && it in 0.0..1.0 }
+}
 
 private fun JsonObject.requiredName(field: String): String =
     this[field].textOrNull() ?: throw PersonalDataException.MissingPayload

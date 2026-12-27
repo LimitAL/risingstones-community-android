@@ -1,0 +1,121 @@
+<resources>
+    <string name="adventure_review_title">Adventure Reviews</string>
+    <string name="adventure_review_back">Back</string>
+    <string name="adventure_review_close">Close</string>
+    <string name="adventure_review_retry">Retry</string>
+    <string name="adventure_review_refresh">Refresh</string>
+    <string name="adventure_review_load_more">Load more</string>
+    <string name="adventure_review_loading">Loading</string>
+    <string name="adventure_review_loading_more">Loading more</string>
+    <string name="adventure_review_load_error">Couldn\'t load</string>
+    <string name="adventure_review_refresh_failed">Couldn\'t refresh</string>
+    <string name="adventure_review_load_more_failed">Couldn\'t load more</string>
+    <string name="adventure_review_end">That\'s everything</string>
+    <string name="adventure_review_home_empty">Nothing to show yet</string>
+
+    <string name="adventure_review_search_prompt">Search duties, glamours, mounts, emotes</string>
+    <string name="adventure_review_search_clear">Clear</string>
+    <string name="adventure_review_search_empty">No results</string>
+    <string name="adventure_review_search_empty_description">Try a different keyword.</string>
+    <string name="adventure_review_search_error">Search failed</string>
+
+    <string name="adventure_review_category_title">Ranking</string>
+    <string name="adventure_review_category_all_count">All %1$s</string>
+    <string name="adventure_review_category_empty">Nothing here yet</string>
+    <string name="adventure_review_row_no_score">No score yet</string>
+    <string name="adventure_review_row_count">%1$s ratings</string>
+    <string name="adventure_review_row_needs_ratings">Shown at 10</string>
+
+    <string name="adventure_review_gate_title">Dear Adventurer</string>
+    <string name="adventure_review_gate_body_prefix">Adventure Reviews may include content you haven\'t experienced yet. If you keep browsing, </string>
+    <string name="adventure_review_gate_body_risk">you may be spoiled</string>
+    <string name="adventure_review_gate_body_suffix">; to look up something specific, search and go straight to its page.</string>
+    <string name="adventure_review_gate_continue">Go to Adventure Reviews</string>
+    <string name="adventure_review_gate_back">Back</string>
+    <string name="adventure_review_gate_current_character">Current character</string>
+    <string name="adventure_review_gate_switch">Switch Character</string>
+
+    <string name="adventure_review_detail_title">Review</string>
+    <string name="adventure_review_detail_insufficient">Fewer than 10 ratings</string>
+    <string name="adventure_review_detail_acclaimed">Top rated</string>
+    <string name="adventure_review_detail_online">Released %1$s</string>
+    <string name="adventure_review_detail_rank">%1$s · No. %2$d</string>
+    <string name="adventure_review_detail_star_level">%1$d ★</string>
+    <string name="adventure_review_detail_rule_title">How Scores Work</string>
+    <string name="adventure_review_detail_rule">A combined score is shown once at least 10 accounts have rated. Only each account\'s most recent rating counts, and ratings hidden by moderators are excluded.</string>
+    <string name="adventure_review_detail_score_accessibility">Score %1$s out of 10</string>
+    <string name="adventure_review_stars_accessibility">%1$s of 5 stars</string>
+
+    <string name="adventure_review_mall_section">Get it in the mall</string>
+    <string name="adventure_review_mall_item_shop">Item Shop</string>
+
+    <string name="adventure_review_rate_title">Rate It</string>
+    <string name="adventure_review_rate_write">Write a review</string>
+    <string name="adventure_review_rate_passed">Cleared</string>
+    <string name="adventure_review_rate_locked">You can\'t review this yet</string>
+    <string name="adventure_review_rate_guest">Reviews are tied to a game character. Sign in and pick a character to rate, reply, and like.</string>
+    <string name="adventure_review_rate_guest_action">Sign In</string>
+    <string name="adventure_review_rate_error">Couldn\'t check whether you can review</string>
+    <string name="adventure_review_rate_update_note">Data updates daily at noon and covers up to midnight of the previous day. If you just cleared it, check back tomorrow.</string>
+
+    <string name="adventure_review_mine_title">My Reviews</string>
+    <string name="adventure_review_mine_count">%1$d total</string>
+    <string name="adventure_review_mine_counted">Counts toward score</string>
+    <string name="adventure_review_mine_image_only">[Image]</string>
+
+    <string name="adventure_review_comments_title">Reviews</string>
+    <string name="adventure_review_comments_empty">No reviews yet</string>
+    <string name="adventure_review_comments_empty_description">Be the first to write one.</string>
+    <string name="adventure_review_comments_error">Couldn\'t load reviews</string>
+    <string name="adventure_review_comments_end">No more reviews</string>
+    <string name="adventure_review_comments_order_hottest">Top</string>
+    <string name="adventure_review_comments_order_latest">Newest</string>
+    <string name="adventure_review_comments_order_earliest">Oldest</string>
+    <string name="adventure_review_comments_like">Like</string>
+    <string name="adventure_review_comments_liked">Liked</string>
+    <string name="adventure_review_comments_reply">Reply</string>
+    <string name="adventure_review_comments_report">Report</string>
+    <string name="adventure_review_comments_delete">Delete</string>
+    <string name="adventure_review_comments_delete_review_title">Delete this review?</string>
+    <string name="adventure_review_comments_delete_reply_title">Delete this reply?</string>
+    <string name="adventure_review_comments_delete_message">This can\'t be undone.</string>
+    <string name="adventure_review_comments_view_replies">View %1$d replies</string>
+    <string name="adventure_review_comments_locate_failed">Couldn\'t find that review</string>
+    <string name="adventure_review_comments_reply_to">Reply to %1$s</string>
+    <string name="adventure_review_spoiler_hidden">Spoiler hidden</string>
+    <string name="adventure_review_spoiler_reveal">Show spoiler</string>
+    <string name="adventure_review_spoiler_hide">Hide spoiler</string>
+
+    <string name="adventure_review_replies_title">Replies</string>
+    <string name="adventure_review_replies_all">All Replies</string>
+    <string name="adventure_review_replies_empty">No replies yet</string>
+    <string name="adventure_review_replies_error">Couldn\'t load replies</string>
+    <string name="adventure_review_replies_end">No more replies</string>
+    <string name="adventure_review_replies_placeholder">Write a reply…</string>
+    <string name="adventure_review_replies_send">Send</string>
+
+    <string name="adventure_review_compose_title">Write a Review</string>
+    <string name="adventure_review_compose_rating">Rate “%1$s”</string>
+    <string name="adventure_review_compose_placeholder">Share your thoughts</string>
+    <string name="adventure_review_compose_score_hint">Tap a star to score in half-star steps</string>
+    <string name="adventure_review_compose_score_value">%1$d pts · %2$s</string>
+    <string name="adventure_review_compose_need_score">Choose a score first</string>
+    <string name="adventure_review_compose_need_content">Write something before posting</string>
+    <string name="adventure_review_compose_publish">Post</string>
+    <string name="adventure_review_compose_share_dynamic">Share to feed</string>
+    <string name="adventure_review_compose_visibility_everyone">Everyone</string>
+    <string name="adventure_review_compose_visibility_mutual">Mutual followers</string>
+    <string name="adventure_review_compose_visibility_only_me">Only me</string>
+    <string name="adventure_review_compose_image_url">Image URL (optional)</string>
+
+    <string name="adventure_review_score_level1">Poor</string>
+    <string name="adventure_review_score_level2">Below Average</string>
+    <string name="adventure_review_score_level3">Okay</string>
+    <string name="adventure_review_score_level4">Recommended</string>
+    <string name="adventure_review_score_level5">Highly Recommended</string>
+
+    <string name="adventure_review_error_auth">Sign in with a Rising Stones character to continue.</string>
+    <string name="adventure_review_error_conflict">Rising Stones identity is active on another device.</string>
+    <string name="adventure_review_error_publish_unconfirmed">It may already be posted. Check the list before posting again.</string>
+    <string name="adventure_review_error_generic">Rising Stones couldn\'t complete this right now. Try again later.</string>
+</resources>

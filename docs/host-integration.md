@@ -981,3 +981,34 @@ Emoji／Image构造签名不变，但源码穷举分支需补Mention。此能力
 保证撤回。宿主必须隔离读取、分页、确认、连续操作及旧回调，不能把单次请求隔离当完整流程。
 本批只有本机角色fixture管理，不调用myFbRecruitList／shelveRecruitFb／destroyRecruitFb，
 不保存第三方草稿，不进行真实管理、发布或分享，也不宣称生产权限或发布消费资格。
+
+## 石之家接口对齐与新增模块（Upstream 接入说明）
+
+以下公共能力与模块已按石之家官方接口契约开放，下游宿主（如 `astria-android`）可按需通过组合构建或 Maven 坐标接入，无需依赖默认 `*-ui-compose` 界面模块。
+
+### 新增公共库模块
+
+| 模块 | 职责与主要入口 |
+| --- | --- |
+| `settings-domain` / `settings-data` | 石之家个人设置：`RisingStonesSettingsService` / `RisingStonesSettingsApiService`（资料/14 项隐私开关、QQ、铭牌 `publish_tab`、勋章墙 `achieve_tab`、佩戴徽章上限 3 枚、角色同步与 `default` 通道头像上传；严格校验 `code == 10000` 与 `RisingStonesCapability.Settings`）。 |
+| `safety-domain` / `safety-data` | 社区安全与治理：`RisingStonesSafetyService` / `RisingStonesSafetyApiService`（15 类通用举报、投影台/冒险点评举报、处罚状态与申诉、用户屏蔽拉黑、动态屏蔽、可选 `dynamic` 通道证据上传；严格校验 `code == 10000` 与 `RisingStonesCapability.Safety`）。 |
+| `adventure-review-presentation` / `adventure-review-ui-compose` | 冒险点评状态机（首页/分类/条目详情/剧透确认/回复/撰写/我的点评）及可选 Material 3 三语参考界面（`values`/`values-zh-rCN`/`values-zh-rTW`）。 |
+
+### 共享基础能力（`core` / `network`）
+
+- `RisingStonesAuthFailureDetector` / `RisingStonesIdentityConflictDetector`：不再将 `1xxxx` 业务码（`10001`/`10003`/`10004`/`10005`/`10403`）按数值误判为登录失效，统一按 HTTP `401`/`403` 与 12 项中英文失效文案识别，并单独识别 `10105` 身份冲突。
+- `RisingStonesResponsePolicy`：新增 `isStrictSuccess(code)`（仅 `10000`）与 `acceptsWithFallback(code)`（`10000`/`10002`），保留原 `accepts(code)` 兼容签名。
+- `RisingStonesFormEncoding`、`RisingStonesTempSuid`、`RisingStonesApiRequest.formPost` / `jsonDelete` / `jsonPost`：按 RFC 3986 编码表单（空格 `%20`），为官方 `DELETE` 提供 JSON 请求体封装，并提供逐请求 `tempsuid` 生成。
+- `RisingStonesAuthorizedClient` 与 7 通道统一 `RisingStonesImageUploader`（`posts`/`dynamic`/`glamour`/`default`/`recruit`/`adventure`/`guild`，含 60s 缓冲缓存、单飞去重与 COS 403/凭证错误单次重试）。
+- `RisingStonesCommunityLevel`（经验阈值与投票最低等级 `4`）、`RisingStonesSpoiler`（`[剧透]` 遮罩与嵌套 `<span>` 解析），以及新增 `RisingStonesCapability` 枚举项（`Settings`/`Safety`/`GlamourWrite`/`AvatarImageUpload`/`RecruitmentImageUpload`）。
+
+### 现有功能扩展接口（向后兼容）
+
+- **账号**：`RisingStonesCharacterBindingService`（大区/角色/绑定/查询，支持 `getFF14Characters` 的 `10001` 空列表）、跨月连签 `RisingStonesSignInStreak`。
+- **资料/部队/消息**：`ProfileRelationService`（关注/取消关注/批量关注）、`ProfilePanelService`（用户招募/投影、RP 与投影收藏）、`ProfileJobCatalog`、`GuildPhotoRelayService`（`guild/relayPhoto`）、`GuildPhotoSubCommentOrder`、可清空 `GuildActiveTimeRange`；消息支持冒险点评（`comment_from=6` / `like_from=10`）、评论深链锚点、提及剧透/`place`/`mentionedName`、点赞/收藏区分及数字 UUID 兼容。
+- **论坛/动态**：`OfficialForumAuthoringService`（富文本发帖与投票、攻略发布、编辑/删除、本地草稿编解码）、`OfficialForumCommentLocatorService`、`OfficialForumUserSearchService`（`type=6`）；动态新增 `DynamicOrigin.AdventureReview(11)`、富 `from_info` 元数据、正文 `[emoN]`/`@提及`/剧透渲染、统一 1000 字上限与 20 MiB/1920px/HEIF 图片预处理。
+- **招募**：`DutyRecruitmentCreateApiPublisher` 支持同步动态（`is_share=1`）；新增 `DutyRecruitmentManageApiService`、`DutyRecruitmentEditingService`、`CommunityRecruitmentPublishingService`、`DutyRecruitmentPolishAndResponseService`、`CommunityRecruitmentManagementService`、`RecruitmentProfileAndInteractionService`、`RolePlayManagementService`、`RecruitmentImageUploadApiService` 与本地草稿编解码。
+- **投影台**：`GlamourSubmissionService`（测试资格、染剂、按槽位搜装、创建/编辑/删除/置顶、草稿编解码与 `GlamourWrite` 门控）、`GlamourFashionSeasonService`（时尚季 12 接口，公开接口支持匿名）、`GlamourRecommendationService`（`randomGlamours`、眼镜/配饰单查）与 `GlamourDyeUsage`。
+- **个人数据**：`PersonalDataOpenAcknowledgementService`（`myDataOpen`，允许 `10000`/`10002`）、`DeepDungeonCatalog`、`PersonalDataJournal` / `PersonalDataMilestoneExtractor`、`PersonalDataShareKind` 扩展 5 类海报、`UltimateDeathRecord.period` / `occurredAt`。
+- **冒险点评**：`AdventureReviewSpoilerAcknowledgement`、`AdventureReviewComment.spoilerMaskedBodyText`、`AdventureReviewScore.ratingTier` / `ofOrNull(Int)`、`AdventureReviewReportDraft` 字符串 `commentId`（保留旧 `Int` 构造重载）。
+

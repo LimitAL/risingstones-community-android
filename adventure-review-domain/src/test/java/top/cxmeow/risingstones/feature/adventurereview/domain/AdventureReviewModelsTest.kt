@@ -95,4 +95,84 @@ class AdventureReviewModelsTest {
         assertFalse(unliked.isLiked)
         assertEquals(12, unliked.likeCount)
     }
+
+    @Test
+    fun scoreFactoryAndRatingTierMatchFiveTierScale() {
+        assertNull(AdventureReviewScore.ofOrNull(0))
+        assertNull(AdventureReviewScore.ofOrNull(11))
+        assertEquals(AdventureReviewScore(7), AdventureReviewScore.ofOrNull(7))
+
+        assertEquals(AdventureReviewRatingTier.Poor, AdventureReviewScore(1).ratingTier)
+        assertEquals(AdventureReviewRatingTier.Poor, AdventureReviewScore(2).ratingTier)
+        assertEquals(AdventureReviewRatingTier.BelowAverage, AdventureReviewScore(3).ratingTier)
+        assertEquals(AdventureReviewRatingTier.BelowAverage, AdventureReviewScore(4).ratingTier)
+        assertEquals(AdventureReviewRatingTier.Okay, AdventureReviewScore(5).ratingTier)
+        assertEquals(AdventureReviewRatingTier.Okay, AdventureReviewScore(6).ratingTier)
+        assertEquals(AdventureReviewRatingTier.Recommended, AdventureReviewScore(7).ratingTier)
+        assertEquals(AdventureReviewRatingTier.Recommended, AdventureReviewScore(8).ratingTier)
+        assertEquals(AdventureReviewRatingTier.HighlyRecommended, AdventureReviewScore(9).ratingTier)
+        assertEquals(AdventureReviewRatingTier.HighlyRecommended, AdventureReviewScore(10).ratingTier)
+    }
+
+    @Test
+    fun spoilerMaskedBodyTextReplacesSpoilerSpansAndSupportsFallback() {
+        val commentWithSegments = AdventureReviewComment(
+            id = 10,
+            itemId = 204,
+            rootId = 0,
+            parentId = 0,
+            author = AdventureReviewAuthor("u", "Name"),
+            bodyText = "Before hidden link After",
+            bodySegments = listOf(
+                AdventureReviewRichSegment(0, AdventureReviewRichSegment.Content.Text("Before ")),
+                AdventureReviewRichSegment(1, AdventureReviewRichSegment.Content.Text("hidden "), spoilerId = 1),
+                AdventureReviewRichSegment(2, AdventureReviewRichSegment.Content.Link("link", "https://example.test"), spoilerId = 1),
+                AdventureReviewRichSegment(3, AdventureReviewRichSegment.Content.Text(" ")),
+                AdventureReviewRichSegment(4, AdventureReviewRichSegment.Content.Emoji(12)),
+                AdventureReviewRichSegment(5, AdventureReviewRichSegment.Content.Mention("u2", "Bob", "@Bob")),
+                AdventureReviewRichSegment(6, AdventureReviewRichSegment.Content.Text(" After")),
+            ),
+            imageUrls = emptyList(),
+        )
+        assertEquals("Before [剧透] [emo12]@Bob After", commentWithSegments.spoilerMaskedBodyText)
+
+        val fallbackComment = commentWithSegments.copy(
+            bodyText = """Intro <span class="spoiler">secret</span> outro""",
+            bodySegments = emptyList(),
+        )
+        assertEquals("Intro [剧透] outro", fallbackComment.spoilerMaskedBodyText)
+    }
+
+    @Test
+    fun spoilerAcknowledgementTracksPerIdentityAndGuestSeparately() {
+        val tracker = AdventureReviewSpoilerAcknowledgement()
+        assertFalse(tracker.isAcknowledged(null))
+        assertFalse(tracker.isAcknowledged("char-1"))
+
+        tracker.acknowledge(null)
+        assertTrue(tracker.isAcknowledged(null))
+        assertFalse(tracker.isAcknowledged("char-1"))
+
+        tracker.acknowledge("char-1")
+        assertTrue(tracker.isAcknowledged("char-1"))
+        assertFalse(tracker.isAcknowledged("char-2"))
+
+        tracker.reset("char-1")
+        assertFalse(tracker.isAcknowledged("char-1"))
+        assertTrue(tracker.isAcknowledged(null))
+
+        tracker.clear()
+        assertFalse(tracker.isAcknowledged(null))
+    }
+
+    @Test
+    fun reportDraftSupportsBothStringAndIntCommentIds() {
+        val intDraft = AdventureReviewReportDraft(commentId = 42, categoryId = 3, note = "reason")
+        assertEquals("42", intDraft.commentId)
+        assertEquals(3, intDraft.categoryId)
+
+        val stringDraft = AdventureReviewReportDraft(commentId = "99001", categoryId = 5)
+        assertEquals("99001", stringDraft.commentId)
+        assertEquals(5, stringDraft.categoryId)
+    }
 }

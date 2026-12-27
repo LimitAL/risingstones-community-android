@@ -70,9 +70,9 @@
     <string name="forum_comment_image">所選評論圖片</string>
     <string name="forum_choose_image">選擇圖片</string>
     <string name="forum_remove_image">移除圖片</string>
-    <string name="forum_image_limits">支援一張 PNG、JPEG、GIF 或 WebP 圖片，最大 21 MiB。選圖僅在本機讀取，傳送時才以靜態圖片上傳。</string>
-    <string name="forum_image_too_large">請選擇不超過 21 MiB 的圖片。</string>
-    <string name="forum_image_unsupported">請選擇 PNG、JPEG、GIF 或 WebP 圖片。</string>
+    <string name="forum_image_limits">支援一張 PNG、JPEG、GIF、WebP 或 HEIF 圖片，最大 20 MiB。選圖僅在本機讀取，傳送時才以靜態圖片上傳。</string>
+    <string name="forum_image_too_large">請選擇不超過 20 MiB 的圖片。</string>
+    <string name="forum_image_unsupported">請選擇 PNG、JPEG、GIF、WebP 或 HEIF 圖片。</string>
     <string name="forum_image_read_failed">無法開啟所選圖片，請重新選擇。</string>
     <string name="forum_image_upload_failed">圖片上傳失敗，草稿已保留。</string>
     <string name="forum_action_failed">操作失敗，請重試。</string>
@@ -105,4 +105,10 @@
     <string name="forum_relay_dynamic">轉發到動態</string>
     <string name="forum_search_field_title">搜尋標題</string>
     <string name="forum_search_field_body">搜尋內文</string>
+    <string name="forum_search_scope_posts">主題</string>
+    <string name="forum_search_scope_users">玩家</string>
+    <string name="forum_user_followers">%1$d 粉絲</string>
+    <string name="forum_spoiler_hidden_post">此主題包含劇透內容。</string>
+    <string name="forum_spoiler_reveal">檢視內容</string>
+    <string name="forum_spoiler_inline_hint">劇透內容，點擊顯示或隱藏</string>
 </resources>

@@ -27,12 +27,15 @@ import top.cxmeow.risingstones.feature.dynamic.domain.DynamicPublishingImageUplo
 import top.cxmeow.risingstones.feature.dynamic.domain.DynamicUploadedImage
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
 import top.cxmeow.risingstones.network.RisingStonesCosSigning
-import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
+import top.cxmeow.risingstones.network.RisingStonesImageUploadChannel
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.withTempSuid
 
 /** Uploads one explicitly selected image; the caller owns the surrounding operation scope.
  *
@@ -59,12 +62,22 @@ class DynamicImageUploadApiService(
     override suspend fun uploadCommentImage(
         scope: DynamicActionScope,
         input: DynamicImageUploadInput,
-    ): DynamicUploadedImage = uploadImage(scope, input, "default", DynamicImagePurpose.Comment)
+    ): DynamicUploadedImage = uploadImage(
+        scope,
+        input,
+        RisingStonesImageUploadChannel.Dynamic.rawValue,
+        DynamicImagePurpose.Comment,
+    )
 
     override suspend fun uploadPublishingImage(
         scope: DynamicActionScope,
         input: DynamicImageUploadInput,
-    ): DynamicUploadedImage = uploadImage(scope, input, "dynamic", DynamicImagePurpose.Publishing)
+    ): DynamicUploadedImage = uploadImage(
+        scope,
+        input,
+        RisingStonesImageUploadChannel.Dynamic.rawValue,
+        DynamicImagePurpose.Publishing,
+    )
 
     private suspend fun uploadImage(
         scope: DynamicActionScope,
@@ -86,19 +99,27 @@ class DynamicImageUploadApiService(
             catch (_: Exception) { throw DynamicException.AuthenticationRequired }
             official.checkCurrent()
             val response = try {
-                client.execute(RisingStonesApiRequest(TokenPath,
-                    query = listOf(RisingStonesApiQueryItem("channel", channel)), headers = headers))
+                client.execute(
+                    RisingStonesApiRequest(
+                        TokenPath,
+                        query = listOf(RisingStonesApiQueryItem("channel", channel)).withTempSuid(),
+                        headers = headers,
+                    ),
+                )
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
                 official.checkCurrent()
-                if (error.httpAuthenticationFailure()) {
+                if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                    throw DynamicException.IdentityConflict
+                }
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
                     revalidateSession()
                     throw DynamicException.AuthenticationRequired
                 }
                 throw DynamicException.ImageUploadFailed
             }
             official.checkCurrent()
-            if (response.statusCode in setOf(401, 403)) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
                 revalidateSession()
                 throw DynamicException.AuthenticationRequired
             }
@@ -107,12 +128,14 @@ class DynamicImageUploadApiService(
                 catch (_: IllegalArgumentException) { null } ?: throw DynamicException.InvalidResponse
             val code = (envelope["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
                 ?: throw DynamicException.InvalidResponse
-            if (code == 10105) throw DynamicException.IdentityConflict
-            if (code in setOf(401, 403, 10001, 10003, 10004, 10005, 10403)) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(code)) {
+                throw DynamicException.IdentityConflict
+            }
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope)) {
                 revalidateSession()
                 throw DynamicException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.accepts(code)) throw DynamicException.Business(code)
+            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw DynamicException.Business(code)
             val data = envelope["data"] as? JsonObject ?: throw DynamicException.InvalidResponse
             val credentials = data["credentials"] as? JsonObject ?: throw DynamicException.InvalidResponse
             val secretId = credentials.secret("tmpSecretId")
@@ -199,6 +222,3 @@ private fun validDirectory(value: String): Boolean = value.isNotBlank() && value
     segment.isNotEmpty() && segment != "." && segment != ".." &&
         segment.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "._-" }
 }
-
-private fun Throwable.httpAuthenticationFailure(): Boolean = generateSequence(this) { it.cause }
-    .take(8).filterIsInstance<RisingStonesHttpException.ServerResponse>().any { it.statusCode in setOf(401, 403) }

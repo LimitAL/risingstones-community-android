@@ -25,7 +25,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourAuthor
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourCreatedTimeFilter
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourFilter
+import top.cxmeow.risingstones.feature.glamour.domain.GlamourGenderFilter
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourBrowsingUiState
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourUiState
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourViewModel
@@ -69,14 +71,24 @@ internal fun GlamourFilterDialog(
                 }
                 GlamourFilterGroup(stringResource(R.string.glamour_filter_gender)) {
                     FilterChoice(gender == null, stringResource(R.string.glamour_all)) { gender = null }
-                    FilterChoice(gender == 1, stringResource(R.string.glamour_gender_male)) { gender = 1 }
-                    FilterChoice(gender == 2, stringResource(R.string.glamour_gender_female)) { gender = 2 }
+                    FilterChoice(gender == GlamourGenderFilter.Male.id, stringResource(R.string.glamour_gender_male)) {
+                        gender = GlamourGenderFilter.Male.id
+                    }
+                    FilterChoice(gender == GlamourGenderFilter.Female.id, stringResource(R.string.glamour_gender_female)) {
+                        gender = GlamourGenderFilter.Female.id
+                    }
                 }
                 GlamourFilterGroup(stringResource(R.string.glamour_filter_time)) {
                     FilterChoice(period == null, stringResource(R.string.glamour_all)) { period = null }
-                    FilterChoice(period == "last24H", stringResource(R.string.glamour_time_day)) { period = "last24H" }
-                    FilterChoice(period == "lastWeek", stringResource(R.string.glamour_time_week)) { period = "lastWeek" }
-                    FilterChoice(period == "lastMonth", stringResource(R.string.glamour_time_month)) { period = "lastMonth" }
+                    FilterChoice(period == GlamourCreatedTimeFilter.Last24Hours.wireValue, stringResource(R.string.glamour_time_day)) {
+                        period = GlamourCreatedTimeFilter.Last24Hours.wireValue
+                    }
+                    FilterChoice(period == GlamourCreatedTimeFilter.LastWeek.wireValue, stringResource(R.string.glamour_time_week)) {
+                        period = GlamourCreatedTimeFilter.LastWeek.wireValue
+                    }
+                    FilterChoice(period == GlamourCreatedTimeFilter.LastMonth.wireValue, stringResource(R.string.glamour_time_month)) {
+                        period = GlamourCreatedTimeFilter.LastMonth.wireValue
+                    }
                 }
                 browsing.tagCategories.forEach { category ->
                     val categoryIds = category.tags.map { it.id }.toSet()

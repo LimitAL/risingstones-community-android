@@ -21,7 +21,7 @@ class PersonalDataReadBoundaryTest {
                 "refresh" -> session.refresh = { fail() }
                 "conflict" -> session.resolve = { fail() }
             }
-            val transport = Transport { response(if (boundary == "conflict") "{\"code\":10105}" else "{\"code\":10001}") }
+            val transport = Transport { response(if (boundary == "conflict") "{\"code\":10105}" else "{\"code\":10403,\"msg\":\"请先登录\"}") }
             assertAuthentication { service(session, transport).fetchIdentity() }
             assertTrue(session.refreshes + session.conflicts <= 1)
             assertEquals(if (boundary in listOf("refresh", "conflict")) 1 else 0, transport.requests.size)
@@ -86,7 +86,7 @@ class PersonalDataReadBoundaryTest {
 
     @Test fun revocationDuringRefreshStopsRetry() = runTest {
         val session = Session().apply { refresh = { enabled = false; authorizer } }
-        val transport = Transport { response("{\"code\":10001}") }
+        val transport = Transport { response("{\"code\":10403,\"msg\":\"请先登录\"}") }
         assertAuthentication { service(session, transport).fetchIdentity() }
         assertEquals(1, session.refreshes)
         assertEquals(1, transport.requests.size)
@@ -97,7 +97,7 @@ class PersonalDataReadBoundaryTest {
         var requests = 0
         val transport = Transport {
             if (++requests == 1) throw RisingStonesHttpException.ServerResponse(401, byteArrayOf())
-            response("{\"code\":10001}")
+            response("{\"code\":10403,\"msg\":\"请先登录\"}")
         }
         assertAuthentication { service(session, transport).fetchIdentity() }
         assertEquals(1, session.refreshes)
@@ -108,7 +108,7 @@ class PersonalDataReadBoundaryTest {
         val session = Session()
         var requests = 0
         val transport = Transport {
-            response(if (++requests == 1) "{\"code\":10105}" else "{\"code\":10001}")
+            response(if (++requests == 1) "{\"code\":10105}" else "{\"code\":10403,\"msg\":\"请先登录\"}")
         }
         assertAuthentication { service(session, transport).fetchIdentity() }
         assertEquals(1, session.conflicts)
@@ -177,9 +177,24 @@ class PersonalDataReadBoundaryTest {
 
     @Test fun sectionAuthenticationFailureIsNotConvertedToPartialContent() = runTest {
         val transport = Transport {
-            response(if (it.url.contains("fishNum2")) "{\"code\":10001}" else "{\"code\":10000,\"data\":[]}")
+            response(if (it.url.contains("fishNum2")) "{\"code\":10403,\"msg\":\"请先登录\"}" else "{\"code\":10000,\"data\":[]}")
         }
         assertAuthentication { service(Session(), transport).fetchBoardContent(PersonalDataBoard.Fishing) }
+    }
+
+    @Test fun nonAuth1xxxxCodesAreBusinessErrorsWithoutRefresh() = runTest {
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val session = Session()
+            val transport = Transport { response("{\"code\":$code,\"msg\":\"操作太快\"}") }
+            try {
+                service(session, transport).fetchIdentity()
+                fail("Expected Business error for $code")
+            } catch (error: PersonalDataException.Business) {
+                assertEquals(code, error.code)
+            }
+            assertEquals(1, transport.requests.size)
+            assertEquals(0, session.refreshes)
+        }
     }
 
     @Test fun ordinarySectionFailureIsSanitizedAndSuccessfulSectionsRemain() = runTest {
@@ -198,7 +213,7 @@ class PersonalDataReadBoundaryTest {
             val transport = Transport {
                 if (it.url.contains("gaoNanTeam2")) {
                     if (cancel) throw CancellationException("Fixture cancellation")
-                    response("{\"code\":10001}")
+                    response("{\"code\":10403,\"msg\":\"请先登录\"}")
                 } else response("{\"code\":10000,\"data\":[]}")
             }
             try {
