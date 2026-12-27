@@ -10,19 +10,32 @@ import top.cxmeow.risingstones.feature.glamour.domain.*
 import top.cxmeow.risingstones.network.*
 
 class GlamourBrowsingApiTest {
-    @Test fun followingUsesDedicatedEndpointAndCursorOnlyAfterFirstPage() = runBlocking {
+    @Test fun followingUsesDedicatedEndpointForwardsFiltersAndCursorOnlyAfterFirstPage() = runBlocking {
         val transport = BrowseTransport()
         val service = service(transport)
         val first = service.fetchBrowsePage(GlamourBrowseRequest(following = true, pageTime = "ignored"))
-        service.fetchBrowsePage(GlamourBrowseRequest(GlamourListRequest(page = 2), following = true, pageTime = first.nextPageTime))
+        service.fetchBrowsePage(
+            GlamourBrowseRequest(
+                GlamourListRequest(page = 2, filter = GlamourFilter(GlamourListOrder.Latest, 4, 2, "lastWeek")),
+                following = true,
+                tagIds = setOf(57, 1),
+                tribeId = 8,
+                pageTime = first.nextPageTime,
+            ),
+        )
         val urls = transport.requests.map { it.url.toHttpUrl() }
         assertTrue(urls.all { it.encodedPath.endsWith("/glamoursFollowList") })
         assertNull(urls.first().queryParameter("pageTime"))
         assertEquals("cursor-1", urls.last().queryParameter("pageTime"))
-        assertNull(urls.last().queryParameter("order"))
+        assertEquals("latest", urls.last().queryParameter("order"))
+        assertEquals("4", urls.last().queryParameter("race_id"))
+        assertEquals("8", urls.last().queryParameter("tribe_id"))
+        assertEquals("2", urls.last().queryParameter("gender_id"))
+        assertEquals("lastWeek", urls.last().queryParameter("createTime"))
+        assertEquals("1,57", urls.last().queryParameter("tag_ids"))
         assertNull(urls.last().queryParameter("uuid"))
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get })
-        assertTrue(first.page.hasNextPage)
+        assertFalse(first.page.hasNextPage)
         assertTrue(transport.requests.all { it.headers["User-Agent"] == "fixture-paired-agent" })
     }
 
@@ -39,12 +52,13 @@ class GlamourBrowsingApiTest {
         assertEquals("2", url.queryParameter("gender_id"))
     }
 
-    @Test fun communityCursorContinuesUntilEmptyAndOwnWorksKeepTheirQueryContract() = runBlocking {
+    @Test fun communityHasNextUsesMaxOfCountAndRowSizeAgainstLimit() = runBlocking {
         val transport = BrowseTransport()
         val service = service(transport)
+        transport.data["glamoursList"] = """{"rows":[{"id":"1","title":"Fixture"}],"pageTime":"cursor-1","count":"12"}"""
         val first = service.fetchBrowsePage(GlamourBrowseRequest())
         assertTrue(first.page.hasNextPage)
-        transport.data["glamoursList"] = """{"rows":[],"pageTime":"cursor-2"}"""
+        transport.data["glamoursList"] = """{"rows":[{"id":"2","title":"Last"}],"pageTime":"cursor-2","count":"1"}"""
         val next = service.fetchBrowsePage(GlamourBrowseRequest(GlamourListRequest(page = 2), pageTime = first.nextPageTime))
         assertFalse(next.page.hasNextPage)
         assertEquals("cursor-1", transport.requests.last().url.toHttpUrl().queryParameter("pageTime"))
@@ -71,7 +85,7 @@ class GlamourBrowsingApiTest {
         }
         transport.data["glamoursList"] = """{"rows":[{"id":"1"}],"count":"1"}"""
         assertFalse(service.fetchGlamours(GlamourListRequest()).hasNextPage)
-        assertTrue(service.fetchBrowsePage(GlamourBrowseRequest()).page.hasNextPage)
+        assertFalse(service.fetchBrowsePage(GlamourBrowseRequest()).page.hasNextPage)
     }
 
     @Test fun tagCategoriesAndTribesAreStrictSortedProjections() = runBlocking {
@@ -83,6 +97,7 @@ class GlamourBrowsingApiTest {
         assertEquals(listOf(1, 2), tags.map { it.id })
         assertEquals(listOf(3, 4), tags.last().tags.map { it.id })
         assertEquals(1, service.fetchTribes().single().raceId)
+        assertTrue(transport.requests.all { !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() })
         assertFalse(tags.toString().contains("private-fixture"))
         transport.data["tagList"] = """{"categories":[{}]}"""
         try { service.fetchTagCategories(); fail() } catch (_: GlamourException.MissingPayload) { }
@@ -91,9 +106,9 @@ class GlamourBrowsingApiTest {
     @Test fun invalidQueriesAndMissingCapabilityCannotReachNetwork() = runBlocking {
         val transport = BrowseTransport()
         val service = service(transport)
-        try { service.fetchBrowsePage(GlamourBrowseRequest(following = true, tagIds = setOf(1))); fail() }
-        catch (_: IllegalArgumentException) { }
         try { service.fetchBrowsePage(GlamourBrowseRequest(GlamourListRequest(authorId = "fixture-author"), following = true)); fail() }
+        catch (_: IllegalArgumentException) { }
+        try { service.fetchBrowsePage(GlamourBrowseRequest(GlamourListRequest(search = GlamourSearchSelection("x")), following = true)); fail() }
         catch (_: IllegalArgumentException) { }
         val session = BrowseSession().apply { capabilities = emptySet() }
         try { service(transport, session).fetchBrowsePage(GlamourBrowseRequest()); fail() }
@@ -108,7 +123,7 @@ class GlamourBrowsingApiTest {
         assertEquals(1, session.refreshes)
         assertEquals(2, transport.requests.size)
         assertTrue(transport.requests.all { it.headers["User-Agent"] == "fixture-paired-agent" })
-        transport.requests.clear(); transport.code = 10403
+        transport.requests.clear(); transport.code = 10403; transport.msg = "请先登录"
         session.onRefresh = { session.capabilities = emptySet() }
         try { service(transport, session).fetchBrowsePage(GlamourBrowseRequest()); fail() }
         catch (_: GlamourException.AuthenticationRequired) { }
@@ -116,13 +131,26 @@ class GlamourBrowsingApiTest {
     }
 
     @Test fun httpAndBusinessAuthenticationFailuresHaveOneRetryThenTypedRejection() = runBlocking {
-        for ((http, code) in listOf(401 to 10000, 403 to 10000, 200 to 10001, 200 to 10403, 200 to 10105)) {
-            val transport = BrowseTransport().apply { status = http; this.code = code }
+        for ((http, code) in listOf(401 to 10000, 403 to 10000, 200 to 10403, 200 to 10105)) {
+            val transport = BrowseTransport().apply {
+                status = http
+                this.code = code
+                if (code == 10403) msg = "请先登录"
+            }
             val session = BrowseSession()
             try { service(transport, session).fetchBrowsePage(GlamourBrowseRequest()); fail() }
             catch (_: GlamourException.AuthenticationRequired) { }
             assertEquals(2, transport.requests.size)
             assertEquals(1, session.refreshes)
+        }
+        // Non-auth 1xxxx codes without auth keywords must fail as Business without refreshing.
+        for (code in listOf(10001, 10403)) {
+            val transport = BrowseTransport().apply { this.code = code; msg = "操作太快" }
+            val session = BrowseSession()
+            try { service(transport, session).fetchBrowsePage(GlamourBrowseRequest()); fail() }
+            catch (error: GlamourException.Business) { assertEquals(code, error.code) }
+            assertEquals(1, transport.requests.size)
+            assertEquals(0, session.refreshes)
         }
     }
 
@@ -182,7 +210,10 @@ class GlamourBrowsingApiTest {
     @Test fun refreshAndResolutionCancellationStopBeforeRetry() = runBlocking {
         val cancellation = CancellationException("fixture-cancel")
         for (conflict in listOf(false, true)) {
-            val transport = BrowseTransport().apply { code = if (conflict) 10105 else 10403 }
+            val transport = BrowseTransport().apply {
+                code = if (conflict) 10105 else 10403
+                if (!conflict) msg = "请先登录"
+            }
             val session = if (conflict) BrowseConflictSession().apply { onResolution = { throw cancellation } }
                 else BrowseSession().apply { onRefresh = { throw cancellation } }
             try { service(transport, session).fetchBrowsePage(GlamourBrowseRequest()); fail() }
@@ -235,11 +266,12 @@ private class BrowseTransport : RisingStonesHttpClient {
     val data = mutableMapOf<String, String>()
     var status = 200
     var code = 10000
+    var msg = "private-fixture"
     var failure: Exception? = null
     override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
         requests += request
         failure?.let { throw it }
         val body = data[request.url.toHttpUrl().pathSegments.last()] ?: """{"rows":[{"id":"1","title":"Fixture"}],"pageTime":"cursor-1","count":"1"}"""
-        return RisingStonesHttpResponse(status, emptyMap(), """{"code":$code,"msg":"private-fixture","data":$body}""".encodeToByteArray())
+        return RisingStonesHttpResponse(status, emptyMap(), """{"code":$code,"msg":"$msg","data":$body}""".encodeToByteArray())
     }
 }

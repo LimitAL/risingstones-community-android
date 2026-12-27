@@ -88,6 +88,10 @@ class ProfileCharacterReadTest {
         assertEquals("0",facts.single{it.kind==ProfileFactKind.IslandSanctuaryRank}.value)
         assertTrue(facts.filter{it.kind in setOf(ProfileFactKind.IslandSanctuaryRank,ProfileFactKind.Housing,ProfileFactKind.CreatedAt)}.all{it.unpublished})
     }
+    @Test fun blankTopLevelNameFallsBackToCharacterDetailName()=runTest {
+        val f=Fixture();f.info="""{"uuid":"mock","character_name":"","characterDetail":[{"character_name":"Detail Name"}]}"""
+        assertEquals("Detail Name",f.service.fetchSelfCharacterProfile().name)
+    }
     @Test fun legacyCopyDefaultAndConstructorKeepFactsCompatibleLocally(){
         val p=ProfileCharacterData("id","Mock","Area","World",null,false,null,false,Instant.EPOCH,listOf(ProfileCharacterFact(ProfileFactKind.Housing,"house",false)))
         val result=ProfileCharacterData.`copy$default`(p,null,null,null,null,null,false,null,false,null,511,null)

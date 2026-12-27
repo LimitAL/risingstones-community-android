@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourFavoriteFolder
 import top.cxmeow.risingstones.feature.glamour.domain.GlamourFolderNameMaximumLength
+import top.cxmeow.risingstones.feature.glamour.domain.glamourGraphemeLength
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourInteractionUiState
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourUiState
 import top.cxmeow.risingstones.feature.glamour.presentation.GlamourViewModel
@@ -188,7 +189,9 @@ private fun GlamourFolderFormDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(stringResource(if (folder == null) R.string.glamour_new_folder else R.string.glamour_edit_folder)) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(value = name, onValueChange = { if (it.length <= GlamourFolderNameMaximumLength) name = it },
+            OutlinedTextField(
+                value = name,
+                onValueChange = { if (glamourGraphemeLength(it) <= GlamourFolderNameMaximumLength) name = it },
                 enabled = !saving, singleLine = true, label = { Text(stringResource(R.string.glamour_folder_name)) },
                 supportingText = { Text(stringResource(R.string.glamour_folder_name_limit, GlamourFolderNameMaximumLength)) })
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -201,7 +204,12 @@ private fun GlamourFolderFormDialog(
             if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(glamourErrorMessage(it), color = MaterialTheme.colorScheme.error) }
         } },
-        confirmButton = { TextButton(enabled = !saving && name.trim().isNotEmpty(), onClick = { onSave(name.trim(), isPublic) }) {
+        confirmButton = {
+            TextButton(
+                enabled = !saving && name.trim().isNotEmpty() &&
+                    glamourGraphemeLength(name.trim()) <= GlamourFolderNameMaximumLength,
+                onClick = { onSave(name.trim(), isPublic) },
+            ) {
             Text(stringResource(R.string.glamour_save))
         } },
         dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.glamour_cancel)) } },

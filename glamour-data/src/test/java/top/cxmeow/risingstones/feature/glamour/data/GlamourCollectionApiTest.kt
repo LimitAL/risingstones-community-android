@@ -29,25 +29,25 @@ class GlamourCollectionApiTest {
         collections.updateFavoriteFolder(7, "  Updated +  ", false)
         val create = transport.requests[0]
         assertTrue(create.url.toHttpUrl().encodedPath.endsWith("/createFavorites"))
-        assertEquals("name=Look+%26+%22A%22%2B%3D&is_public=1&tempsuid=fixture-session", create.body?.decodeToString())
+        assertEquals("name=Look%20%26%20%22A%22%2B%3D&is_public=1&tempsuid=fixture-session", create.body?.decodeToString())
         val update = transport.requests[1]
         assertTrue(update.url.toHttpUrl().encodedPath.endsWith("/updateFavorites"))
-        assertEquals("id=7&name=Updated+%2B&is_public=0&tempsuid=fixture-session", update.body?.decodeToString())
+        assertEquals("id=7&name=Updated%20%2B&is_public=0&tempsuid=fixture-session", update.body?.decodeToString())
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Post })
-        assertTrue(transport.requests.all { it.contentType == "application/x-www-form-urlencoded; charset=utf-8" })
+        assertTrue(transport.requests.all { it.contentType == "application/x-www-form-urlencoded; charset=UTF-8" })
         assertTrue(transport.requests.all { it.url.toHttpUrl().queryParameter("tempsuid") == "fixture-session" })
         assertTrue(transport.requests.all { it.headers["User-Agent"] == "fixture-paired-agent" })
     }
 
     @Test
-    fun deleteUsesOfficialUrlEncodedBodyInsteadOfJson() = runBlocking {
+    fun deleteUsesJsonBodyAndUtf8ContentType() = runBlocking {
         val transport = CollectionTransport()
         service(transport).deleteFavoriteFolder(7)
         val request = transport.requests.single()
         assertTrue(request.url.toHttpUrl().encodedPath.endsWith("/deleteFavorites"))
         assertEquals(RisingStonesHttpMethod.Delete, request.method)
-        assertEquals("id=7", request.body?.decodeToString())
-        assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+        assertEquals("""{"id":"7"}""", request.body?.decodeToString())
+        assertEquals("application/json; charset=UTF-8", request.contentType)
     }
 
     @Test
@@ -58,7 +58,7 @@ class GlamourCollectionApiTest {
         assertTrue(request.url.toHttpUrl().encodedPath.endsWith("/favorite"))
         assertEquals(RisingStonesHttpMethod.Post, request.method)
         assertEquals("id=42&favorite_id=9&tempsuid=fixture-session", request.body?.decodeToString())
-        assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+        assertEquals("application/x-www-form-urlencoded; charset=UTF-8", request.contentType)
     }
 
     @Test

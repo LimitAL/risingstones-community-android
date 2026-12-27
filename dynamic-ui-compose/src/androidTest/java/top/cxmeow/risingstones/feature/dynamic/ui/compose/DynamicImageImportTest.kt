@@ -14,7 +14,7 @@ import top.cxmeow.risingstones.feature.dynamic.domain.DynamicImageUploadInput
 class DynamicImageImportTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    @Test fun localImportKeepsValidatedBytesAndPreviewRespectsDimensionLimit() = runBlocking {
+    @Test fun localImportNormalizesOversizedDimensionsAndPreviewRespectsDimensionLimit() = runBlocking {
         val image = Bitmap.createBitmap(2_000, 1_000, Bitmap.Config.ARGB_8888)
         val bytes = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         image.recycle()
@@ -22,8 +22,11 @@ class DynamicImageImportTest {
         try {
             file.writeBytes(bytes)
             val input = readDynamicImage(context, Uri.fromFile(file))
-            assertEquals("image/png", input.mimeType)
-            assertArrayEquals(bytes, input.copyBytes())
+            assertTrue(input.mimeType in setOf("image/png", "image/jpeg"))
+            val normalizedPreview = decodeDynamicImage(input, 2_000)
+            assertEquals(1_920, normalizedPreview.width)
+            assertEquals(960, normalizedPreview.height)
+            normalizedPreview.recycle()
             val preview = decodeDynamicImage(input, 500)
             assertEquals(500, preview.width)
             assertEquals(250, preview.height)

@@ -26,8 +26,8 @@ class DutyJobGroupsReadTest {
         assertEquals(listOf("Keep"),c.jobGroups!!.map{it.name});assertEquals("Only valid",c.jobGroups!!.single().jobs.single().name);assertEquals(1,c.jobs.size)
     }
     @Test fun confirmedEmptyIsNotLegacyMissing()=runBlocking {val c=Fixture("{}").service().fetchCatalogs();assertEquals(emptyList<DutyRecruitmentJobGroup>(),c.jobGroups);assertTrue(c.jobs.isEmpty());assertNull(DutyRecruitmentCatalogs().jobGroups)}
-    @Test fun flatDuplicateWinnerStaysUnchangedWhileBothSourceRowsSurvive()=runBlocking {
-        val c=Fixture("""{"Zulu":[{"id":"same","value":"First"}],"Alpha":[{"id":"same","value":"Last"}]}""").service().fetchCatalogs();assertEquals("Last",c.jobs.getValue("same").name);assertEquals(listOf("Last","First"),c.jobGroups!!.flatMap{it.jobs}.map{it.name})
+    @Test fun flatDuplicateWinnerKeepsFirstRowWhileBothSourceRowsSurvive()=runBlocking {
+        val c=Fixture("""{"Zulu":[{"id":"same","value":"First"}],"Alpha":[{"id":"same","value":"Last"}]}""").service().fetchCatalogs();assertEquals("First",c.jobs.getValue("same").name);assertEquals(listOf("Last","First"),c.jobGroups!!.flatMap{it.jobs}.map{it.name})
     }
     @Test fun malformedGroupsAndBusinessErrorsCannotBecomeAnEmptySuccess(){
         for(payload in listOf("null","[]","{\"Bad\":{}}"))assertThrows(DutyRecruitmentException::class.java){runBlocking{Fixture(payload).service().fetchCatalogs()}}

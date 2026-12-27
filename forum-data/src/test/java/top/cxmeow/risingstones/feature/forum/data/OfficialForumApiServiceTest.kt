@@ -71,7 +71,8 @@ class OfficialForumApiServiceTest {
 
         assertEquals(2, transport.requests.size)
         assertEquals(RisingStonesHttpMethod.Get, transport.requests[0].method)
-        assertEquals("default", transport.requests[0].url.toHttpUrl().queryParameter("channel"))
+        assertEquals("posts", transport.requests[0].url.toHttpUrl().queryParameter("channel"))
+        assertFalse(transport.requests[0].url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
         assertEquals(RisingStonesHttpMethod.Put, transport.requests[1].method)
         assertEquals("https://ff14risingstones.gcloud.com.cn", transport.requests[1].url.toHttpUrl().let { "${it.scheme}://${it.host}" })
         assertEquals("image/png", transport.requests[1].headers["Content-Type"])
@@ -108,7 +109,7 @@ class OfficialForumApiServiceTest {
         assertEquals("Topic", posts.items.single().title)
         assertEquals(listOf("https://cdn.test/cover.jpg"), posts.items.single().coverImageUrls)
         val searchUrl = transport.requests[2].url.toHttpUrl()
-        assertEquals("3", searchUrl.queryParameter("type"))
+        assertEquals("2", searchUrl.queryParameter("type"))
         assertEquals("  攻略  ", searchUrl.queryParameter("keywords"))
         assertEquals("comment", searchUrl.queryParameter("orderBy"))
         assertFalse(searchUrl.queryParameter("tempsuid").isNullOrBlank())
@@ -193,7 +194,7 @@ class OfficialForumApiServiceTest {
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Post })
         assertTrue(transport.requests.all { it.headers["Authorization"] == "host token" })
         assertTrue(transport.requests.all {
-            it.contentType == "application/x-www-form-urlencoded; charset=utf-8"
+            it.contentType == "application/x-www-form-urlencoded; charset=UTF-8"
         })
         assertEquals("42", transport.requests[0].form()["id"])
         assertEquals("1", transport.requests[0].form()["type"])
@@ -218,7 +219,7 @@ class OfficialForumApiServiceTest {
     }
 
     @Test
-    fun deleteCommentSendsFormBodyOverDeleteWithCredential() = runBlocking {
+    fun deleteCommentSendsJsonBodyOverDeleteWithCredential() = runBlocking {
         val unauthenticated = service(OfficialForumTransport())
         assertThrows(OfficialForumException.AuthenticationRequired::class.java) {
             runBlocking { unauthenticated.deleteComment(2139818) }
@@ -231,8 +232,10 @@ class OfficialForumApiServiceTest {
         val request = transport.requests.single()
         assertEquals(RisingStonesHttpMethod.Delete, request.method)
         assertEquals("host token", request.headers["Authorization"])
-        assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
-        assertEquals("comment_id=2139818", requireNotNull(request.body).decodeToString())
+        assertEquals("application/json; charset=UTF-8", request.contentType)
+        assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        val payload = Json.parseToJsonElement(requireNotNull(request.body).decodeToString()).jsonObject
+        assertEquals(JsonPrimitive("2139818"), payload["comment_id"])
     }
 
     @Test
@@ -292,79 +295,78 @@ class OfficialForumApiServiceTest {
     }
 
     @Test
-    fun acceptedCodesPreserveReadPayloadsWithoutRefreshingForContradictoryMessages() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = ForumResponseCodeTransport(OfficialForumTransport(), code)
-            val provider = ForumResponseCodeCredential()
-            val service = service(transport, provider)
-            assertEquals(2, service.fetchParts().size)
-            assertEquals(42, service.fetchPosts(OfficialForumListQuery(OfficialForumContentKind.Post)).items.single().id)
-            assertEquals(42, service.searchPosts(OfficialForumSearchQuery(OfficialForumContentKind.Post, "Fixture")).items.single().id)
-            assertEquals(42, service.fetchPostDetail(42).id)
-            assertEquals(9, service.fetchComments(OfficialForumCommentQuery(42)).items.single().id)
-            assertEquals(9, service.fetchSubComments(OfficialForumSubCommentQuery(9)).items.single().id)
-            assertEquals(6, transport.requests.size)
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
+    fun strictSuccessPreservesReadPayloadsWithoutRefreshingWhile10002IsRejectedAsBusiness() = runBlocking {
+        val transport = ForumResponseCodeTransport(OfficialForumTransport(), 10000)
+        val provider = ForumResponseCodeCredential()
+        val service = service(transport, provider)
+        assertEquals(2, service.fetchParts().size)
+        assertEquals(42, service.fetchPosts(OfficialForumListQuery(OfficialForumContentKind.Post)).items.single().id)
+        assertEquals(42, service.searchPosts(OfficialForumSearchQuery(OfficialForumContentKind.Post, "Fixture")).items.single().id)
+        assertEquals(42, service.fetchPostDetail(42).id)
+        assertEquals(9, service.fetchComments(OfficialForumCommentQuery(42)).items.single().id)
+        assertEquals(9, service.fetchSubComments(OfficialForumSubCommentQuery(9)).items.single().id)
+        assertEquals(6, transport.requests.size)
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
+
+        val rejectedTransport = ForumResponseCodeTransport(OfficialForumTransport(), 10002, message = "non-auth business")
+        val error = assertThrows(OfficialForumException.Business::class.java) {
+            runBlocking { service(rejectedTransport, provider).fetchParts() }
         }
+        assertEquals(10002, error.code)
+        assertEquals(0, provider.refreshes)
     }
 
     @Test
-    fun acceptedCodesSubmitEveryForumMutationOnceDespiteContradictoryMessages() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = ForumResponseCodeTransport(OfficialForumTransport(), code)
-            val provider = ForumResponseCodeCredential()
-            val service = service(transport, provider)
-            assertEquals(1, service.likePost(42))
-            assertEquals(1, service.likeComment(9))
-            assertEquals(-1, service.starPost(42))
-            assertEquals(listOf(91), service.submitComment(OfficialForumCommentDraft(42, 0, 0, "Fixture", "")))
-            assertEquals(7, service.submitVote(OfficialForumVoteDraft(42, listOf(OfficialForumVoteSelection(2, "Fixture")))).voteTotalUser)
-            service.deleteComment(9)
-            assertEquals(listOf("like", "like", "star", "comment", "vote", "deleteComment"),
-                transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
-            assertEquals(List(5) { RisingStonesHttpMethod.Post } + RisingStonesHttpMethod.Delete,
-                transport.requests.map { it.method })
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
-        }
+    fun strictSuccessSubmitsEveryForumMutationOnceDespiteContradictoryMessages() = runBlocking {
+        val transport = ForumResponseCodeTransport(OfficialForumTransport(), 10000)
+        val provider = ForumResponseCodeCredential()
+        val service = service(transport, provider)
+        assertEquals(1, service.likePost(42))
+        assertEquals(1, service.likeComment(9))
+        assertEquals(-1, service.starPost(42))
+        assertEquals(listOf(91), service.submitComment(OfficialForumCommentDraft(42, 0, 0, "Fixture", "")))
+        assertEquals(7, service.submitVote(OfficialForumVoteDraft(42, listOf(OfficialForumVoteSelection(2, "Fixture")))).voteTotalUser)
+        service.deleteComment(9)
+        assertEquals(listOf("like", "like", "star", "comment", "vote", "deleteComment"),
+            transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
+        assertEquals(List(5) { RisingStonesHttpMethod.Post } + RisingStonesHttpMethod.Delete,
+            transport.requests.map { it.method })
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
     }
 
     @Test
-    fun acceptedTokenCodesUploadOnlyOnceWithoutCredentialRefresh() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = ForumResponseCodeTransport(ImageUploadTransport(), code)
-            val provider = ForumResponseCodeCredential()
-            service(transport, provider).uploadCommentImage(OfficialForumCommentImageUpload(byteArrayOf(1), "image/png"))
-            assertEquals(listOf(RisingStonesHttpMethod.Get, RisingStonesHttpMethod.Put), transport.requests.map { it.method })
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
-        }
+    fun strictSuccessTokenCodeUploadsOnlyOnceWithoutCredentialRefresh() = runBlocking {
+        val transport = ForumResponseCodeTransport(ImageUploadTransport(), 10000)
+        val provider = ForumResponseCodeCredential()
+        service(transport, provider).uploadCommentImage(OfficialForumCommentImageUpload(byteArrayOf(1), "image/png"))
+        assertEquals(listOf(RisingStonesHttpMethod.Get, RisingStonesHttpMethod.Put), transport.requests.map { it.method })
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
     }
 
     @Test
-    fun acceptedCodesStillRequireExistingReadVoteAndTokenPayloads() {
-        for (code in listOf(10000, 10002)) {
-            val transport = ForumResponseCodeTransport(OfficialForumTransport(), code, omitPayload = true)
-            val provider = ForumResponseCodeCredential()
-            val service = service(transport, provider)
-            assertThrows(OfficialForumException.MissingPayload::class.java) { runBlocking { service.fetchParts() } }
-            assertThrows(OfficialForumException.MissingPayload::class.java) {
-                runBlocking { service.fetchPosts(OfficialForumListQuery(OfficialForumContentKind.Post)) }
-            }
-            assertThrows(OfficialForumException.MissingPayload::class.java) { runBlocking { service.fetchPostDetail(42) } }
-            assertThrows(OfficialForumException.MissingPayload::class.java) {
-                runBlocking { service.submitVote(OfficialForumVoteDraft(42, listOf(OfficialForumVoteSelection(2, "Fixture")))) }
-            }
-            assertEquals(4, transport.requests.size)
-            assertEquals(0, provider.refreshes)
-            assertEquals(0, provider.resolutions)
-            val uploadTransport = ForumResponseCodeTransport(ImageUploadTransport(), code, omitPayload = true)
-            assertThrows(OfficialForumException.ImageUploadFailed::class.java) {
-                runBlocking { service(uploadTransport, provider).uploadCommentImage(OfficialForumCommentImageUpload(byteArrayOf(1), "image/png")) }
-            }
-            assertEquals(1, uploadTransport.requests.size)
+    fun strictSuccessStillRequiresExistingReadVoteAndTokenPayloads() {
+        val transport = ForumResponseCodeTransport(OfficialForumTransport(), 10000, omitPayload = true)
+        val provider = ForumResponseCodeCredential()
+        val service = service(transport, provider)
+        assertThrows(OfficialForumException.MissingPayload::class.java) { runBlocking { service.fetchParts() } }
+        assertThrows(OfficialForumException.MissingPayload::class.java) {
+            runBlocking { service.fetchPosts(OfficialForumListQuery(OfficialForumContentKind.Post)) }
         }
+        assertThrows(OfficialForumException.MissingPayload::class.java) { runBlocking { service.fetchPostDetail(42) } }
+        assertThrows(OfficialForumException.MissingPayload::class.java) {
+            runBlocking { service.submitVote(OfficialForumVoteDraft(42, listOf(OfficialForumVoteSelection(2, "Fixture")))) }
+        }
+        assertEquals(4, transport.requests.size)
+        assertEquals(0, provider.refreshes)
+        assertEquals(0, provider.resolutions)
+        val uploadTransport = ForumResponseCodeTransport(ImageUploadTransport(), 10000, omitPayload = true)
+        assertThrows(OfficialForumException.ImageUploadFailed::class.java) {
+            runBlocking { service(uploadTransport, provider).uploadCommentImage(OfficialForumCommentImageUpload(byteArrayOf(1), "image/png")) }
+        }
+        assertEquals(1, uploadTransport.requests.size)
     }
 
     @Test
@@ -399,8 +401,25 @@ class OfficialForumApiServiceTest {
     }
 
     @Test
-    fun nonSearch10003KeepsExistingAuthenticationRecovery() {
-        val transport = ForumResponseCodeTransport(OfficialForumTransport(), 10003)
+    fun numericBusinessCodesWithoutAuthMessageDoNotTriggerAuthenticationRefresh() {
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val transport = ForumResponseCodeTransport(OfficialForumTransport(), code, message = "业务校验失败")
+            val provider = ForumResponseCodeCredential()
+
+            val error = assertThrows(OfficialForumException.Business::class.java) {
+                runBlocking { service(transport, provider).fetchParts() }
+            }
+
+            assertEquals(code, error.code)
+            assertEquals(1, transport.requests.size)
+            assertEquals(0, provider.refreshes)
+            assertEquals(0, provider.resolutions)
+        }
+    }
+
+    @Test
+    fun keywordAuthenticationFailureStillTriggersSingleRefreshOnRead() {
+        val transport = ForumResponseCodeTransport(OfficialForumTransport(), 10003, message = "未登录 session expired")
         val provider = ForumResponseCodeCredential()
 
         assertThrows(OfficialForumException.AuthenticationRequired::class.java) {
@@ -437,6 +456,7 @@ private class ForumResponseCodeTransport(
     private val delegate: RisingStonesHttpClient,
     private val code: Int,
     private val omitPayload: Boolean = false,
+    private val message: String = "未登录 session expired",
 ) : RisingStonesHttpClient {
     val requests = mutableListOf<RisingStonesHttpRequest>()
     override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
@@ -445,7 +465,7 @@ private class ForumResponseCodeTransport(
         if (request.method == RisingStonesHttpMethod.Put) return response
         val body = Json.parseToJsonElement(response.body.decodeToString()).jsonObject.toMutableMap()
         body["code"] = JsonPrimitive(code)
-        body["msg"] = JsonPrimitive("未登录 session expired")
+        body["msg"] = JsonPrimitive(message)
         if (omitPayload) body.remove("data")
         return response.copy(body = JsonObject(body).toString().encodeToByteArray())
     }
@@ -563,7 +583,7 @@ private class ImageUploadTransport : RisingStonesHttpClient {
         return RisingStonesHttpResponse(
             200,
             emptyMap(),
-            """{"code":10002,"data":{"credentials":{"sessionToken":"session-token","tmpSecretId":"AKIDTEST","tmpSecretKey":"test-secret"},"startTime":${now - 5},"expiredTime":${now + 60},"keyDir":"default/test"}}""".encodeToByteArray(),
+            """{"code":10000,"data":{"credentials":{"sessionToken":"session-token","tmpSecretId":"AKIDTEST","tmpSecretKey":"test-secret"},"startTime":${now - 5},"expiredTime":${now + 60},"keyDir":"default/test"}}""".encodeToByteArray(),
         )
     }
 }

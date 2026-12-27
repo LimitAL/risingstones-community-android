@@ -37,55 +37,55 @@ import java.net.URLDecoder
 class OfficialForumCommentAuthoringTest {
     @Test
     fun candidatesUseOneRequiredAccountReadAndRetainOnlyExplicitIdentities() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            val transport = RecordingTransport {
-                response("""{"code":$code,"msg":"未登录","data":{"rows":[
-                    {"uuid":"fixture-one","character_name":"示例 A","avatar":"https://static.web.sdo.com/fixture.png","area_name":"区 A","group_name":"服 B"},
-                    {"uuid":"fixture-two","character_name":"第二位","avatar":"javascript:invalid","area_name":null,"group_name":4},
-                    {"uuid":"","character_name":"Invalid"},
-                    {"uuid":"   ","character_name":"Invalid"},
-                    {"uuid":42,"character_name":"Invalid"},
-                    {"uuid":"fixture-three","character_name":" "},
-                    {"uuid":"fixture-four","character_name":8},
-                    {"uuid":"fixture#invalid","character_name":"Invalid"},
-                    {"uuid":"fixture-five","character_name":"Invalid#name"},
-                    {"uuid":"fixture-six","character_name":"Invalid\nname"},
-                    {"uuid":"fixture-seven","character_name":"Invalid\u0000name"},
-                    {"character_name":"Missing UUID"},
-                    null, []
-                ]}}""")
-            }
-            val session = AuthoringSession(setOf(RisingStonesCapability.AccountRead))
-            val service: OfficialForumCommentAuthoringService = service(transport, session)
-            assertTrue(service.canReadMentionCandidates)
-            assertFalse(service.canPerformAuthenticatedWrites)
-            assertEquals(
-                listOf(
-                    OfficialForumMentionCandidate("fixture-one", "示例 A", "https://static.web.sdo.com/fixture.png", "区 A", "服 B"),
-                    OfficialForumMentionCandidate("fixture-two", "第二位"),
-                ),
-                service.fetchMentionCandidates(),
-            )
-            val request = transport.requests.single()
-            assertEquals(RisingStonesHttpMethod.Get, request.method)
-            assertEquals("/api/home/userRelation/followList", request.url.toHttpUrl().encodedPath)
-            assertEquals("page=1&limit=5000", request.url.toHttpUrl().encodedQuery)
-            assertNull(request.body)
-            assertEquals(listOf(RisingStonesRequestContext(
-                "api/home/userRelation/followList", RisingStonesAuthenticationRequirement.Required,
-                RisingStonesCapability.AccountRead,
-            )), session.contexts)
-            assertEquals(0, session.refreshes)
-            assertEquals(0, session.conflicts)
-            assertEquals(setOf(RisingStonesCapability.AccountRead), session.capabilities)
+        val transport = RecordingTransport {
+            response("""{"code":10000,"msg":"未登录","data":{"rows":[
+                {"uuid":"fixture-one","character_name":"示例 A","avatar":"https://static.web.sdo.com/fixture.png","area_name":"区 A","group_name":"服 B"},
+                {"uuid":"fixture-two","character_name":"第二位","avatar":"javascript:invalid","area_name":null,"group_name":4},
+                {"uuid":"","character_name":"Invalid"},
+                {"uuid":"   ","character_name":"Invalid"},
+                {"uuid":42,"character_name":"Invalid"},
+                {"uuid":"fixture-three","character_name":" "},
+                {"uuid":"fixture-four","character_name":8},
+                {"uuid":"fixture#invalid","character_name":"Invalid"},
+                {"uuid":"fixture-five","character_name":"Invalid#name"},
+                {"uuid":"fixture-six","character_name":"Invalid\nname"},
+                {"uuid":"fixture-seven","character_name":"Invalid\u0000name"},
+                {"character_name":"Missing UUID"},
+                null, []
+            ]}}""")
         }
+        val session = AuthoringSession(setOf(RisingStonesCapability.AccountRead))
+        val service: OfficialForumCommentAuthoringService = service(transport, session)
+        assertTrue(service.canReadMentionCandidates)
+        assertFalse(service.canPerformAuthenticatedWrites)
+        assertEquals(
+            listOf(
+                OfficialForumMentionCandidate("fixture-one", "示例 A", "https://static.web.sdo.com/fixture.png", "区 A", "服 B"),
+                OfficialForumMentionCandidate("fixture-two", "第二位"),
+            ),
+            service.fetchMentionCandidates(),
+        )
+        val request = transport.requests.single()
+        assertEquals(RisingStonesHttpMethod.Get, request.method)
+        assertEquals("/api/home/userRelation/followList", request.url.toHttpUrl().encodedPath)
+        assertEquals("1", request.url.toHttpUrl().queryParameter("page"))
+        assertEquals("5000", request.url.toHttpUrl().queryParameter("limit"))
+        assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertNull(request.body)
+        assertEquals(listOf(RisingStonesRequestContext(
+            "api/home/userRelation/followList", RisingStonesAuthenticationRequirement.Required,
+            RisingStonesCapability.AccountRead,
+        )), session.contexts)
+        assertEquals(0, session.refreshes)
+        assertEquals(0, session.conflicts)
+        assertEquals(setOf(RisingStonesCapability.AccountRead), session.capabilities)
     }
 
     @Test
     fun confirmedEmptyRowsDifferFromMissingOrMalformedPayloads() {
         for (body in listOf(
             """{"code":10000}""",
-            """{"code":10002,"data":null}""",
+            """{"code":10000,"data":null}""",
             """{"code":10000,"data":[]}""",
             """{"code":10000,"data":{}}""",
             """{"code":10000,"data":{"rows":null}}""",
@@ -240,7 +240,7 @@ class OfficialForumCommentAuthoringTest {
     @Test
     fun mentionsUseUtf8IndexedFormFieldsAndDeduplicateOnlyIdenticalUuidAndNamePairs() = runBlocking {
         val session = AuthoringSession(setOf(RisingStonesCapability.ForumWrite))
-        val transport = RecordingTransport { response("""{"code":10002,"msg":"未登录","data":[31]}""") }
+        val transport = RecordingTransport { response("""{"code":10000,"msg":"未登录","data":[31]}""") }
         val result = service(transport, session).submitCommentWithMentions(
             Draft,
             listOf(
@@ -253,11 +253,11 @@ class OfficialForumCommentAuthoringTest {
         val request = transport.requests.single()
         assertEquals(RisingStonesHttpMethod.Post, request.method)
         assertEquals("/api/home/posts/comment", request.url.toHttpUrl().encodedPath)
-        assertEquals("application/x-www-form-urlencoded; charset=utf-8", request.contentType)
+        assertEquals("application/x-www-form-urlencoded; charset=UTF-8", request.contentType)
         val body = request.body!!.decodeToString()
         assertTrue(body.endsWith(
             "&atInfo%5B0%5D%5Buuid%5D=fixture%2Bone%26" +
-                "&atInfo%5B0%5D%5Bcharacter_name%5D=%E6%B5%8B%E8%AF%95+A%26B" +
+                "&atInfo%5B0%5D%5Bcharacter_name%5D=%E6%B5%8B%E8%AF%95%20A%26B" +
                 "&atInfo%5B1%5D%5Buuid%5D=fixture%2Bone%26" +
                 "&atInfo%5B1%5D%5Bcharacter_name%5D=%E5%8F%A6%E4%B8%80%E4%B8%AA%E5%90%8D%E5%AD%97",
         ))
@@ -267,7 +267,8 @@ class OfficialForumCommentAuthoringTest {
         assertEquals("7", fields["parent_id"])
         assertEquals("3", fields["root_parent"])
         assertEquals(Draft.commentPictureText, fields["comment_pic"])
-        assertEquals(request.url.toHttpUrl().queryParameter("tempsuid"), fields["tempsuid"])
+        assertFalse(request.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+        assertFalse(fields["tempsuid"].isNullOrBlank())
         assertEquals(10, fields.size)
         assertEquals(0, session.refreshes)
         assertEquals(0, session.conflicts)
@@ -280,9 +281,13 @@ class OfficialForumCommentAuthoringTest {
         val legacy: OfficialForumService = service
         assertEquals(listOf(31, 32), legacy.submitComment(Draft))
         assertEquals(listOf(31, 32), service.submitCommentWithMentions(Draft, emptyList()))
-        assertEquals(transport.requests[0].body!!.decodeToString(), transport.requests[1].body!!.decodeToString())
+        val firstFields = transport.requests[0].body!!.decodeToString().formFields()
+        val secondFields = transport.requests[1].body!!.decodeToString().formFields()
+        assertEquals(firstFields - "tempsuid", secondFields - "tempsuid")
+        assertFalse(firstFields["tempsuid"].isNullOrBlank())
+        assertFalse(secondFields["tempsuid"].isNullOrBlank())
         assertFalse(transport.requests.last().body!!.decodeToString().contains("atInfo"))
-        assertEquals(6, transport.requests.last().body!!.decodeToString().formFields().size)
+        assertEquals(6, secondFields.size)
     }
 
     @Test

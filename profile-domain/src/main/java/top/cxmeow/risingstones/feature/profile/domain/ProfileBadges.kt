@@ -1,11 +1,16 @@
 package top.cxmeow.risingstones.feature.profile.domain
 
 /** Display facts from the same profile response; badge metadata grants no permissions. */
-data class ProfileBadge(val field:String,val name:String,val level:Long,val weight:Long?=null)
+data class ProfileBadge(val field:String,val name:String,val level:Long,val weight:Long?=null) {
+    /** Integer compatibility accessor while preserving the published Long [level] ABI. */
+    val levelInt: Int get() = level.coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+}
 data class ProfileBadgePresentation(val name:String,val description:String?,val iconFile:String?)
 
 /** Exact local catalog from cached iOS 70d0065; official finished text stays untranslated. */
 object ProfileBadgeCatalog {
+    const val BADGE_ASSET_BASE_URL: String = "https://static.web.sdo.com/jijiamobile/pic/ff14/ffstones/badge/"
+
     private data class Stage(val level:Long,val name:String,val description:String,val icon:String)
     private data class Entry(val field:String,val name:String,val description:String,val icon:String,val stages:List<Stage>)
     private val entries=listOf(
@@ -26,4 +31,13 @@ object ProfileBadgeCatalog {
         val stage=entry.stages.firstOrNull{it.level==badge.level}
         return ProfileBadgePresentation(stage?.name ?: entry.name,stage?.description ?: entry.description,stage?.icon ?: entry.icon)
     }
+
+    /** Returns the known catalog icon filename, or `["$field.png", "$field$level.png"]` fallback for unknown badges. */
+    fun iconFiles(badge: ProfileBadge): List<String> =
+        presentation(badge).iconFile?.let(::listOf)
+            ?: listOf("${badge.field}.png", "${badge.field}${badge.level}.png")
+
+    /** Returns candidate official CDN URLs for [badge] in lookup priority order. */
+    fun iconUrls(badge: ProfileBadge): List<String> =
+        iconFiles(badge).map { "$BADGE_ASSET_BASE_URL$it" }
 }

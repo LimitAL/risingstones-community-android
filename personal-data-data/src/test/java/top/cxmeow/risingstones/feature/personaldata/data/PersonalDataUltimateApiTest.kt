@@ -211,13 +211,31 @@ class PersonalDataUltimateApiTest {
         }
     }
 
-    @Test fun deathsDoNotGuessAliasesPeriodsTimestampsOrClientSideFiveHundredLimits() = runTest {
+    @Test fun deathsDoNotGuessAliasesInvalidTimestampsOrClientSideFiveHundredLimits() = runTest {
         val result = fetch(PersonalDataUltimateSection.Deaths, (1..501).joinToString(",", "[", "]") {
-            """{"x":$it,"y":$it,"period":"PRIVATE_RESPONSE","dead_time":"PRIVATE_RESPONSE"}"""
+            """{"x":$it,"y":$it,"dead_time":"PRIVATE_RESPONSE","uuid":"PRIVATE_RESPONSE"}"""
         }) as PersonalDataUltimateData.Deaths
         assertEquals(501, result.rows.size)
-        assertTrue(result.rows.all { it.x == null && it.y == null })
+        assertTrue(result.rows.all { it.x == null && it.y == null && it.occurredAt == null })
         assertFalse(result.toString().contains("PRIVATE_RESPONSE"))
+    }
+
+    @Test fun deathsPopulatePeriodAndDeadTimeWhenProvided() = runTest {
+        val result = fetch(
+            PersonalDataUltimateSection.Deaths,
+            """[{"point_x":100.5,"point_y":99.25,"period":"P3 蓝标","dead_time":"2026-09-20 21:15:30"}]""",
+        ) as PersonalDataUltimateData.Deaths
+        assertEquals(
+            listOf(
+                UltimateDeathRecord(
+                    x = 100.5,
+                    y = 99.25,
+                    period = "P3 蓝标",
+                    occurredAt = UltimateRecordTime.LocalTime(LocalDateTime.of(2026, 9, 20, 21, 15, 30)),
+                ),
+            ),
+            result.rows,
+        )
     }
 
     @Test fun unrelatedPrivateAndUnreviewedFieldsNeverEnterTheTypedModels() = runTest {
@@ -264,7 +282,7 @@ class PersonalDataUltimateApiTest {
         assertEquals(1, session.refreshes)
         assertEquals(listOf("Fixture browser UA", "Fixture browser UA"), transport.requests.map { it.headers["User-Agent"] })
         val exhausted = UltimateSession()
-        val retry = UltimateTransport { _, count -> if (count == 1) ultimateEnvelope("{}", 401) else ultimateEnvelope("""{"code":10001}""") }
+        val retry = UltimateTransport { _, count -> if (count == 1) ultimateEnvelope("{}", 401) else ultimateEnvelope("""{"code":10403,"msg":"请先登录"}""") }
         assertAuthentication { service(retry, exhausted).fetchUltimateSection(733, PersonalDataUltimateSection.Jobs) }
         assertEquals(1, exhausted.refreshes); assertEquals(2, retry.requests.size)
     }
@@ -280,14 +298,24 @@ class PersonalDataUltimateApiTest {
         assertEquals(1, exhausted.refreshes); assertEquals(0, exhausted.conflicts); assertEquals(2, retry.requests.size)
     }
 
-    @Test fun accepted10002DoesNotRefreshButNeverBypassesPayloadValidation() = runTest {
+    @Test fun strictSuccessRejects10002AndDoesNotBypassPayloadValidation() = runTest {
         val session = UltimateSession()
-        val transport = UltimateTransport { _, _ -> ultimateEnvelope("""{"code":10002,"msg":"未登录","data":[]}""") }
+        val transport = UltimateTransport { _, _ -> ultimateEnvelope("""{"code":10000,"msg":"未登录","data":[]}""") }
         val service = service(transport, session)
         for (section in ultimateReads) read(service, section)
         assertEquals(6, transport.requests.size); assertEquals(0, session.refreshes)
-        val missing = service(UltimateTransport { _, _ -> ultimateEnvelope("""{"code":10002}""") })
+        val missing = service(UltimateTransport { _, _ -> ultimateEnvelope("""{"code":10000}""") })
         for (section in ultimateReads) assertMissing { read(missing, section) }
+        val rejected = service(UltimateTransport { _, _ -> ultimateEnvelope("""{"code":10002,"msg":"未登录","data":[]}""") }, session)
+        for (section in ultimateReads) {
+            try {
+                read(rejected, section)
+                fail("10002 must be rejected")
+            } catch (error: PersonalDataException.Business) {
+                assertEquals(10002, error.code)
+            }
+        }
+        assertEquals(0, session.refreshes)
     }
 
     @Test fun businessAndHttpErrorsRemainSanitizedAndDoNotBecomeEmptySuccess() = runTest {

@@ -104,7 +104,13 @@ private fun JsonElement?.count(): Long? = try {
 private fun JsonElement?.quantity(maximum: BigDecimal? = null) = numberText()?.toBigDecimalOrNull()
     ?.takeIf { it.signum() >= 0 && (maximum == null || it <= maximum) }
     ?.toDouble()?.takeIf(Double::isFinite)
-private fun JsonElement?.fraction() = quantity(BigDecimal.ONE)
+private fun JsonElement?.fraction(): Double? {
+    val decimal = numberText()?.toBigDecimalOrNull()?.takeIf {
+        it.signum() >= 0 && it <= BigDecimal.valueOf(100)
+    } ?: return null
+    val normalized = if (decimal > BigDecimal.ONE) decimal.movePointLeft(2) else decimal
+    return normalized.toDouble().takeIf { it.isFinite() && it in 0.0..1.0 }
+}
 private fun JsonElement?.score() = quantity(BigDecimal.valueOf(100))
 private fun JsonElement?.positiveId() = numberText()
     ?.takeIf { it.isNotEmpty() && it.all { character -> character in '0'..'9' } }

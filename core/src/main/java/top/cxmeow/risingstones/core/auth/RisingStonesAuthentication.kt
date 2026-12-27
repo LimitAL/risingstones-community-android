@@ -22,6 +22,11 @@ enum class RisingStonesCapability {
     GuildImageUpload,
     DynamicWrite,
     DynamicImageUpload,
+    Settings,
+    Safety,
+    GlamourWrite,
+    AvatarImageUpload,
+    RecruitmentImageUpload,
 }
 
 enum class RisingStonesCredentialSource {

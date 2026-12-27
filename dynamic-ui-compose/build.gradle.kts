@@ -30,6 +30,7 @@ android {
 dependencies {
     api(project(":dynamic-domain"))
     api(project(":dynamic-presentation"))
+    implementation(project(":core"))
     api(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     implementation(libs.androidx.activity.compose)

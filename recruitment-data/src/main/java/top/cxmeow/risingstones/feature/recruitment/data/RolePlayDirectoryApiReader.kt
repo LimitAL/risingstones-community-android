@@ -5,9 +5,13 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import top.cxmeow.risingstones.feature.recruitment.data.RecruitmentJsonHelpers.element
+import top.cxmeow.risingstones.feature.recruitment.data.RecruitmentJsonHelpers.toInstantOrNull
 import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentException
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivity
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityDetail
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityPage
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityQuery
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberDetail
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberPage
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberQuery
@@ -17,7 +21,7 @@ import top.cxmeow.risingstones.network.RisingStonesApiRequest
 
 /** Uses the owning service's existing authentication and response policy. */
 internal class RolePlayDirectoryApiReader(
-    private val temporarySessionId: String,
+    private val nextTempSuid: () -> String,
     private val perform: suspend (RisingStonesApiRequest) -> JsonObject,
 ) {
     suspend fun members(query: RolePlayMemberQuery): RolePlayMemberPage {
@@ -47,8 +51,9 @@ internal class RolePlayDirectoryApiReader(
             name = data.string("member_name") ?: throw DutyRecruitmentException.MissingPayload,
             identity = data.string("member_identity"),
             avatarUrl = RolePlayActivityHtml.httpsUrl(data.string("avatar_pic")),
-            description = data.string("detail_mask"),
+            description = data.string("detail_mask")?.takeIf(String::isNotBlank) ?: data.string("detail"),
             detailImageUrl = RolePlayActivityHtml.httpsUrl(data.string("detail_pic")),
+            updatedAt = data.scalar("updated_at"),
         )
     }
 
@@ -57,6 +62,25 @@ internal class RolePlayDirectoryApiReader(
         return get("getRecruitRpActListByRpId", listOf(q("id", recruitmentId))).rows()
             .mapNotNull { (it as? JsonObject)?.activity() }
             .filter { it.status != 0 }
+    }
+
+    suspend fun activities(query: RolePlayActivityQuery): RolePlayActivityPage {
+        require(query.recruitmentId > 0)
+        val page = query.page.coerceAtLeast(1)
+        val limit = query.limit.coerceAtLeast(1)
+        val data = get(
+            "getRecruitRpActListByRpId",
+            listOf(q("id", query.recruitmentId), q("page", page), q("limit", limit)),
+        )
+        val rows = data.rows()
+        val items = rows.mapNotNull { (it as? JsonObject)?.activity() }
+        val totalCount = data.scalar("count")?.toIntOrNull() ?: items.size
+        return RolePlayActivityPage(
+            items = items,
+            totalCount = totalCount,
+            page = page,
+            hasMore = rows.size >= limit,
+        )
     }
 
     suspend fun activity(id: Int): RolePlayActivityDetail {
@@ -71,7 +95,7 @@ internal class RolePlayDirectoryApiReader(
     private suspend fun get(path: String, parameters: List<RisingStonesApiQueryItem>): JsonObject =
         perform(RisingStonesApiRequest(
             "api/home/recruit/$path",
-            query = parameters + q("tempsuid", temporarySessionId),
+            query = parameters + q("tempsuid", nextTempSuid()),
         ))["data"] as? JsonObject ?: throw DutyRecruitmentException.MissingPayload
 }
 
@@ -87,6 +111,9 @@ private fun JsonObject.member(): RolePlayRecruitmentMember? {
 }
 
 private fun JsonObject.activity(fallbackId: Int? = null): RolePlayActivity? {
+    val beginInstant = (element("begin_timestamp") ?: element("begin_time")).toInstantOrNull()
+    val endInstant = (element("end_timestamp") ?: element("end_time")).toInstantOrNull()
+    val detailText = string("detail_mask")?.takeIf(String::isNotBlank) ?: string("detail")
     return RolePlayActivity(
         id = positiveId("id") ?: fallbackId ?: return null,
         recruitmentId = positiveId("rp_id"),
@@ -96,6 +123,9 @@ private fun JsonObject.activity(fallbackId: Int? = null): RolePlayActivity? {
         endTime = scalar("end_time"),
         status = scalar("status")?.toIntOrNull(),
         activityStatus = scalar("act_status")?.toIntOrNull(),
+        beginTimeInstant = beginInstant,
+        endTimeInstant = endInstant,
+        detail = detailText,
     )
 }
 

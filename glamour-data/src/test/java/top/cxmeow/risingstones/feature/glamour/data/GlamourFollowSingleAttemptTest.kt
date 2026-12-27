@@ -12,7 +12,7 @@ import top.cxmeow.risingstones.network.*
 /** Finite in-memory HTTP transport; no real authorizer, DNS, socket or account. */
 class GlamourFollowSingleAttemptTest {
  private class Wire:RisingStonesHttpClient {
-  var code=10000;var status=200;var cancel=false;var broken=false
+  var code=10000;var status=200;var msg="Synthetic rejection";var cancel=false;var broken=false
   val requests=mutableListOf<RisingStonesHttpRequest>()
   override suspend fun execute(request:RisingStonesHttpRequest):RisingStonesHttpResponse {
    val url=request.url.toHttpUrl();val path=url.encodedPath
@@ -21,7 +21,7 @@ class GlamourFollowSingleAttemptTest {
    requests+=request
    if(cancel)throw CancellationException()
    if(broken)throw java.io.IOException("Synthetic transport failure")
-   return RisingStonesHttpResponse(status,emptyMap(),("{\"code\":$code,\"msg\":\"Synthetic rejection\",\"data\":null}").encodeToByteArray())
+   return RisingStonesHttpResponse(status,emptyMap(),("{\"code\":$code,\"msg\":\"$msg\",\"data\":null}").encodeToByteArray())
   }
  }
  private class Session:RisingStonesSessionProvider {
@@ -51,10 +51,15 @@ class GlamourFollowSingleAttemptTest {
   }
  }
  @Test fun httpAndBusinessAuthenticationFailuresNeverRefreshOrReplayMutation()=runTest {
-  for(cancel in listOf(false,true))for((status,code)in listOf(401 to 10000,403 to 10000,200 to 10001,200 to 10105)){
-   val w=Wire().apply{this.status=status;this.code=code};val s=Session()
+  for(cancel in listOf(false,true))for((status,code,msg)in listOf(Triple(401,10000,"ok"),Triple(403,10000,"ok"),Triple(200,10403,"请先登录"),Triple(200,10105,"conflict"))){
+   val w=Wire().apply{this.status=status;this.code=code;this.msg=msg};val s=Session()
    try{invoke(cancel,api(w,s));fail()}catch(_:GlamourException.AuthenticationRequired){}
    assertEquals("$cancel/$status/$code",1,w.requests.size);assertEquals(0,s.refreshes)
+  }
+  for(cancel in listOf(false,true)){
+   val w=Wire().apply{code=10001;msg="Synthetic rejection"};val s=Session()
+   try{invoke(cancel,api(w,s));fail()}catch(e:GlamourException.Business){assertEquals(10001,e.code)}
+   assertEquals(1,w.requests.size);assertEquals(0,s.refreshes)
   }
  }
  @Test fun cancellationTransportFailureAndMissingCapabilityNeverCreateHiddenAttempts()=runTest {

@@ -42,58 +42,79 @@ internal fun interactionKey(row: JsonObject, query: MessageQuery): String? = whe
     else -> null
 }
 
+// Preserve the wire model, pagination, report and navigation targets. This optional
+// projection only adds the richer actor, subject and channel information used by cards.
 internal fun enrichInteractionMessage(message: CommunityMessage, row: JsonObject, query: MessageQuery): CommunityMessage {
-    val date = interactionDate(row.text("created_at"))
-    return when(query.category) {
+    if (interactionKey(row, query) == null) return message
+    return when (query.category) {
         MessageCategory.Mentions -> {
             val source = row.number("from")
-            val postType = row.number("posts_type")
-            val postId = row.id("from_root_id") ?: row.id("from_id")
-            val target = when(source) {
-                1 -> row.id("from_id")?.let { MessageTarget(MessageTargetKind.Dynamic,it) }
-                2 -> row.id("from_root_id")?.let { MessageTarget(MessageTargetKind.Dynamic,it) }
-                3,4 -> postId?.let { id -> when(postType) { 1 -> MessageTarget(MessageTargetKind.Post,id); 2 -> MessageTarget(MessageTargetKind.Guide,id); else -> null } }
-                6 -> row.id("rp_id")?.let { MessageTarget(MessageTargetKind.RolePlayRecruitment,it) }
-                else -> null
+            val metadata = message.mention ?: return message
+            val kind = when (source) {
+                1, 2 -> MessageInteractionSubjectKind.Dynamic
+                3, 4 -> when (row.number("posts_type")) {
+                    1 -> MessageInteractionSubjectKind.Post
+                    2 -> MessageInteractionSubjectKind.Guide
+                    else -> MessageInteractionSubjectKind.Other
+                }
+                6 -> MessageInteractionSubjectKind.RolePlayRecruitment
+                else -> MessageInteractionSubjectKind.Other
             }
-            val subject = when(source) {
-                1,2 -> MessageInteractionSubject(MessageInteractionSubjectKind.Dynamic,row.text("dynamic_content"),row.text("dynamic_author_name"),row.image("dynamic_pic_url","dynamic_avator"))
-                3,4 -> if(postType !in listOf(1,2)) MessageInteractionSubject(MessageInteractionSubjectKind.Other,null,null,null,deleted=true)
-                    else MessageInteractionSubject(if(postType==2) MessageInteractionSubjectKind.Guide else MessageInteractionSubjectKind.Post,row.text("posts_title"),join(row.text("part_name"),row.text("posts_author_name")),row.image("posts_cover_pic"))
-                6 -> MessageInteractionSubject(MessageInteractionSubjectKind.RolePlayRecruitment,row.text("rp_name"),null,null)
-                else -> MessageInteractionSubject(MessageInteractionSubjectKind.Other,null,null,null)
-            }
-            val content = row.text("content").orEmpty()
-            message.copy(createdAt=date,target=target,contentHtml=content,imageUrls=emptyList(),contextHtml="",mention=MessageMentionMetadata(source,row.author("uuid","avatar"),if(source in listOf(2,4)) MessageMentionPlace.Comment else MessageMentionPlace.Content,if(content.contains("at-text")) null else row.text("at_character_name"),subject))
+            val subject = MessageInteractionSubject(
+                kind, metadata.subjectTitle, metadata.subjectDetail, metadata.subjectCoverUrl,
+                deleted = source in listOf(3, 4) && kind == MessageInteractionSubjectKind.Other,
+            )
+            message.withInteractions(interactionMention = MessageInteractionMention(
+                source, row.author("uuid", "avatar"), metadata.place, metadata.mentionedName, subject,
+            ))
         }
         MessageCategory.Likes -> {
-            val source = requireNotNull(row.number("like_from"))
-            val comment = source in listOf(4,5,7)
-            val subject = when(source) {
-                1 -> MessageInteractionSubject(MessageInteractionSubjectKind.Dynamic,row.text("dynamic_content"),row.text("dynamic_character_name"),row.image("pic_url","dynamic_avatar"))
-                2,4 -> MessageInteractionSubject(MessageInteractionSubjectKind.Post,row.text("title"),join(row.text("part_name"),row.text("posts_character_name")),null)
-                3,5 -> MessageInteractionSubject(MessageInteractionSubjectKind.Guide,row.text("title"),row.text("part_name"),row.image("cover_pic"))
-                7 -> MessageInteractionSubject(MessageInteractionSubjectKind.RolePlayRecruitment,row.text("rp_name"),null,null)
-                8,9 -> MessageInteractionSubject(MessageInteractionSubjectKind.Glamour,row.text("title"),row.text("desc"),row.image("main_image"))
+            val source = row.number("like_from") ?: return message
+            val metadata = message.like ?: return message
+            val kind = when (source) {
+                1 -> MessageInteractionSubjectKind.Dynamic
+                2, 4 -> MessageInteractionSubjectKind.Post
+                3, 5 -> MessageInteractionSubjectKind.Guide
+                7 -> MessageInteractionSubjectKind.RolePlayRecruitment
+                8, 9 -> MessageInteractionSubjectKind.Glamour
                 else -> null
             }
-            val kind = when(source) { 1 -> MessageLikeTargetKind.Dynamic; 2 -> MessageLikeTargetKind.Post; 3 -> MessageLikeTargetKind.Guide; 4,5,7 -> MessageLikeTargetKind.Comment; 6 -> MessageLikeTargetKind.Photo; 8,9 -> MessageLikeTargetKind.Glamour; else -> MessageLikeTargetKind.Other }
-            val metadata = MessageLikeMetadata(source,row.author(if(source==9) "favorite_uuid" else "like_uuid","from_avatar"),if(source==9) MessageLikeAction.Favorite else MessageLikeAction.Like,kind,if(comment) row.text("mask_content") else null,if(comment) row.image("comment_pic") else null,subject)
-            message.copy(createdAt=date,target=message.target.takeIf { subject != null },contentHtml="",contextHtml="",imageUrls=emptyList(),like=metadata)
+            val target = MessageLikeTargetKind.entries.firstOrNull { it.name == metadata.target.name }
+                ?: MessageLikeTargetKind.Other
+            val actorKey = if (metadata.action == MessageLikeAction.Favorite) "favorite_uuid" else "like_uuid"
+            message.withInteractions(interactionLike = MessageInteractionLike(
+                source, row.author(actorKey, "from_avatar"), metadata.action, target,
+                metadata.commentHtml, metadata.commentImageUrl, kind?.let {
+                    MessageInteractionSubject(it, metadata.subjectTitle, metadata.subjectDetail, metadata.subjectCoverUrl)
+                },
+            ))
         }
         MessageCategory.Recruitment -> {
-            val channel=query.recruitmentChannel
-            val id=row.recruitmentId(channel)
-            val active=row.text("recruit_status")=="1" || row.text("status")=="1"
-            val title=when(channel) { MessageRecruitmentChannel.Duty -> row.text("fb_name") ?: row.text("title"); MessageRecruitmentChannel.Guild -> row.text("guild_name") ?: row.text("title"); else -> row.text("title") }.orEmpty()
-            val identity=if(channel==MessageRecruitmentChannel.Beginner) when(row.text("identity")) { "1" -> MessageResponseIdentity.LookingForNewcomer; "2" -> MessageResponseIdentity.LookingForMentor; else -> null } else null
-            val badge=when(channel) { MessageRecruitmentChannel.Beginner -> null; MessageRecruitmentChannel.Duty -> row.text("fb_type"); MessageRecruitmentChannel.Guild -> row.text("guild_tag"); MessageRecruitmentChannel.Other -> row.text("category_name") }
-            message.copy(createdAt=date,title=title,contactInformation=row.text("contact_info_mask"),contentHtml="",contextHtml="",imageUrls=emptyList(),target=if(active && id!=null) MessageTarget(MessageTargetKind.Recruitment,id,channel) else null,recruitment=MessageRecruitmentMetadata(row.author("uuid","response_avatar","avatar"),id,title,identity,badge,active))
+            val channel = query.recruitmentChannel
+            val active = row.text("recruit_status") == "1" || row.text("status") == "1"
+            val title = when (channel) {
+                MessageRecruitmentChannel.Duty -> row.text("fb_name")
+                MessageRecruitmentChannel.Guild -> row.text("guild_name")
+                else -> null
+            } ?: row.text("title").orEmpty()
+            val identity = if (channel == MessageRecruitmentChannel.Beginner) when (row.text("identity")) {
+                "1" -> MessageResponseIdentity.LookingForNewcomer
+                "2" -> MessageResponseIdentity.LookingForMentor
+                else -> null
+            } else null
+            val badge = when (channel) {
+                MessageRecruitmentChannel.Beginner -> null
+                MessageRecruitmentChannel.Duty -> row.text("fb_type")
+                MessageRecruitmentChannel.Guild -> row.text("guild_tag")
+                MessageRecruitmentChannel.Other -> row.text("category_name")
+            }
+            message.withInteractions(recruitment = MessageRecruitmentMetadata(
+                row.author("uuid", "response_avatar", "avatar"), row.recruitmentId(channel), title, identity, badge, active,
+            ))
         }
         else -> message
     }
 }
-private fun join(vararg values:String?):String? = values.filterNotNull().joinToString(" · ").takeIf(String::isNotEmpty)
 internal fun interactionDate(value:String?):Instant? {
     if(value==null) return null
     value.toDoubleOrNull()?.let { seconds ->

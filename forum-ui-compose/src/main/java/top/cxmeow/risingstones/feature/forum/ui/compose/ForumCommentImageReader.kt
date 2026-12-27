@@ -13,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentImageUpload
 
-internal const val ForumCommentImageMaximumBytes = 22_020_096
+internal const val ForumCommentImageMaximumBytes = 20 * 1024 * 1024
 
 internal enum class ForumImageReadFailure { Unsupported, TooLarge, Unreadable }
 internal class ForumImageReadException(val failure: ForumImageReadFailure) : Exception()
@@ -43,13 +43,13 @@ internal fun normalizeForumCommentImage(bytes: ByteArray): OfficialForumCommentI
     if (bytes.size > ForumCommentImageMaximumBytes) throw ForumImageReadException(ForumImageReadFailure.TooLarge)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/gif", "image/webp")) {
+    if (bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/gif", "image/webp", "image/heif")) {
         throw ForumImageReadException(ForumImageReadFailure.Unsupported)
     }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw ForumImageReadException(ForumImageReadFailure.Unreadable)
     var sample = 1
     val longestDimension = maxOf(bounds.outWidth, bounds.outHeight).toLong()
-    while ((longestDimension + sample - 1) / sample > 1_920) sample *= 2
+    while ((longestDimension + sample - 1) / sample > 3_840) sample *= 2
     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
         BitmapFactory.Options().apply { inSampleSize = sample })
         ?: throw ForumImageReadException(ForumImageReadFailure.Unreadable)
@@ -72,14 +72,34 @@ internal fun normalizeForumCommentImage(bytes: ByteArray): OfficialForumCommentI
     try {
         oriented = if (matrix.isIdentity) bitmap else Bitmap.createBitmap(bitmap, 0, 0,
             bitmap.width, bitmap.height, matrix, true)
+        if (maxOf(oriented.width, oriented.height) > 1_920) {
+            val scale = 1_920.0 / maxOf(oriented.width, oriented.height)
+            val resized = Bitmap.createScaledBitmap(
+                oriented,
+                (oriented.width * scale).toInt().coerceAtLeast(1),
+                (oriented.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            if (oriented !== bitmap && resized !== oriented) oriented.recycle()
+            oriented = resized
+        }
         val isPng = oriented.hasAlpha()
         val output = ByteArrayOutputStream()
-        val quality = when { bytes.size <= 1_048_576 -> 80; bytes.size <= 5_242_880 -> 60; else -> 40 }
+        val quality = forumCommentJpegQuality(bytes.size)
         if (!oriented.compress(if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG,
                 quality, output)) throw ForumImageReadException(ForumImageReadFailure.Unreadable)
         return OfficialForumCommentImageUpload(output.toByteArray(), if (isPng) "image/png" else "image/jpeg")
     } finally {
         if (oriented !== bitmap) oriented.recycle()
         bitmap.recycle()
+    }
+}
+
+internal fun forumCommentJpegQuality(originalBytes: Int): Int {
+    require(originalBytes >= 0)
+    return when {
+        originalBytes < 5 * 1024 * 1024 -> 80
+        originalBytes < 10 * 1024 * 1024 -> 60
+        else -> 40
     }
 }

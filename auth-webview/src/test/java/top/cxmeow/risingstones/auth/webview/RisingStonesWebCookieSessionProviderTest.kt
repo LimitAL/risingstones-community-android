@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -128,7 +129,7 @@ class RisingStonesWebCookieSessionProviderTest {
             store = store,
             webCookieJar = webCookieJar,
             sessionValidator = RisingStonesSessionValidator { authorizer ->
-                if (rejected) throw RisingStonesApiException("private server message", code = 10001)
+                if (rejected) throw RisingStonesApiException("未登录 private server message", code = 10001)
                 successfulValidator().validateSession(authorizer)
             },
         )
@@ -460,6 +461,71 @@ class RisingStonesWebCookieSessionProviderTest {
         assertTrue(provider.currentCookieHeaders().isEmpty())
         assertEquals(1, store.clearCount)
         assertEquals(1, webCookieJar.clearCount)
+    }
+
+    @Test
+    fun rejectionClassifierNeverTreats1xxxxCodesWithoutAuthKeywordsAsRejected() = runTest {
+        val classifier = RisingStonesCredentialRejectionClassifier.Default
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            for (msg in listOf("内容不存在", "操作太快，请稍后再试", "参数错误", "private server message")) {
+                assertFalse(
+                    "Code $code with msg=$msg must not reject credential",
+                    classifier.isRejected(RisingStonesApiException(msg, code = code)),
+                )
+            }
+        }
+
+        // Verify refresh preserves active session when validator throws 10403 rate limit without auth keyword.
+        val store = FakeCookieStore()
+        val jar = FakeWebCookieJar()
+        var fail = false
+        val provider = RisingStonesWebCookieSessionProvider(
+            store = store,
+            webCookieJar = jar,
+            sessionValidator = RisingStonesSessionValidator { authorizer ->
+                if (fail) throw RisingStonesApiException("操作太快，请稍后再试", code = 10403)
+                successfulValidator().validateSession(authorizer)
+            },
+        )
+        assertTrue(provider.accept(credential("current")).isSuccess)
+        val active = provider.sessionState.value
+        fail = true
+        assertNull(provider.refreshAuthorizer())
+        assertSame(active, provider.sessionState.value)
+        assertEquals(0, store.clearCount)
+        assertEquals(0, jar.clearCount)
+    }
+
+    @Test
+    fun rejectionClassifierMatchesHttp401And403AndAllIosKeywords() {
+        val classifier = RisingStonesCredentialRejectionClassifier.Default
+        assertTrue(classifier.isRejected(RisingStonesApiException("http 401", code = 401)))
+        assertTrue(classifier.isRejected(RisingStonesApiException("http 403", code = 403)))
+        assertTrue(
+            classifier.isRejected(
+                top.cxmeow.risingstones.network.RisingStonesHttpException.ServerResponse(401, byteArrayOf()),
+            ),
+        )
+        val keywords = listOf(
+            "未登录",
+            "请先登录",
+            "登录失效",
+            "登录过期",
+            "授权失效",
+            "凭据失效",
+            "token失效",
+            "token expired",
+            "unauthorized",
+            "not logged",
+            "login expired",
+            "session expired",
+        )
+        for (keyword in keywords) {
+            assertTrue(
+                "Expected keyword '$keyword' to classify as rejected",
+                classifier.isRejected(RisingStonesApiException(keyword, code = 10403)),
+            )
+        }
     }
 }
 

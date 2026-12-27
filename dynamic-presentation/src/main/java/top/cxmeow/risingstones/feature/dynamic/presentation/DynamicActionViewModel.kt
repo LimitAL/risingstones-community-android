@@ -252,6 +252,10 @@ class DynamicActionViewModel(private val actions: DynamicActionService, private 
         val snapshot = state.value
         val id = snapshot.dynamicId ?: return
         if (snapshot.isSubmitting || snapshot.isReadingImage) return
+        if (!DynamicContentRules.isWithinLimit(snapshot.editor.text)) {
+            mutableState.update { it.copy(error = DynamicActionError.InvalidInput) }
+            return
+        }
         val prepared = snapshot.editor.prepareComment()
         if (prepared.html.isEmpty() && snapshot.image == null) {
             mutableState.update { it.copy(error = DynamicActionError.InvalidInput) }

@@ -97,6 +97,30 @@ class RisingStonesAccountApiServiceTest {
         }
     }
 
+    @Test
+    fun dashboardDecodesCharacterDetailFromSingleElementArrayAndObjectFallback() = runBlocking {
+        val arrayTransport = object : RisingStonesHttpClient {
+            override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                val path = request.url.toHttpUrl().encodedPath
+                val body = when {
+                    path.endsWith("/getUserInfo") ->
+                        """{"code":10000,"data":{"character":[{"character_name":"FallbackWrong"}],"characterDetail":[{"character_name":"ArrayHero","area_name":"莫古力","group_name":"潮风亭","avatar":"https://avatar.invalid/a.png","house_remain_day":"剩余 3 天"}]}}"""
+                    path.endsWith("/mySignLog") -> """{"code":10000,"data":{"count":0,"rows":[]}}"""
+                    path.endsWith("/signRewardList") -> """{"code":10000,"data":[]}"""
+                    else -> error("Unexpected request: $request")
+                }
+                return RisingStonesHttpResponse(200, emptyMap(), body.encodeToByteArray())
+            }
+        }
+        val provider = RecordingSessionProvider()
+        val dashboard = service(arrayTransport, provider).fetchDashboard()
+        assertEquals("ArrayHero", dashboard.character?.characterName)
+        assertEquals("莫古力", dashboard.character?.areaName)
+        assertEquals("潮风亭", dashboard.character?.groupName)
+        assertEquals("https://avatar.invalid/a.png", dashboard.character?.avatarUrl)
+        assertEquals("剩余 3 天", dashboard.houseRemainDayText)
+    }
+
     private fun service(
         transport: RisingStonesHttpClient,
         provider: RisingStonesSessionProvider,

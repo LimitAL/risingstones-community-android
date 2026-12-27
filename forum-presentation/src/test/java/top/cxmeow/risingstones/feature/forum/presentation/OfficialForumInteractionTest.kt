@@ -415,7 +415,7 @@ class OfficialForumInteractionTest {
 
     @Test fun multipleSelectionUsesOptionTypeAndMinimumMaximum() = runTest {
         val multi = VOTE.copy(type = 1, minimumSelectionCount = 2, maximumSelectionCount = 2,
-            options = VOTE.options.map { it.copy(type = 2) })
+            options = VOTE.options.map { it.copy(type = 2) }, selectionType = 2)
         val service = InteractionService().apply { detail = DETAIL.copy(votes = listOf(multi)) }
         val model = OfficialForumDetailViewModel(service, 42)
         advanceUntilIdle()

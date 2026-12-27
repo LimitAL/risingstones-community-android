@@ -7,20 +7,74 @@ enum class GlamourListOrder(val wireValue: String?) {
     Default(null), Hottest("hottest"), Latest("latest"),
 }
 
+enum class GlamourGenderFilter(val id: Int) {
+    Male(1),
+    Female(2),
+    ;
+
+    companion object {
+        fun fromId(id: Int?): GlamourGenderFilter? = entries.firstOrNull { it.id == id }
+    }
+}
+
+enum class GlamourCreatedTimeFilter(val wireValue: String) {
+    Last24Hours("last24H"),
+    LastWeek("lastWeek"),
+    LastMonth("lastMonth"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String?): GlamourCreatedTimeFilter? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 data class GlamourFilter(
     val order: GlamourListOrder = GlamourListOrder.Default,
     val raceId: Int? = null,
     val genderId: Int? = null,
     val createTime: String? = null,
-)
+) {
+    val genderFilter: GlamourGenderFilter?
+        get() = GlamourGenderFilter.fromId(genderId)
 
-data class GlamourSearchSelection(
+    val createdTimeFilter: GlamourCreatedTimeFilter?
+        get() = GlamourCreatedTimeFilter.fromWireValue(createTime)
+
+    companion object {
+        fun of(
+            order: GlamourListOrder = GlamourListOrder.Default,
+            raceId: Int? = null,
+            gender: GlamourGenderFilter? = null,
+            createdTime: GlamourCreatedTimeFilter? = null,
+        ): GlamourFilter = GlamourFilter(
+            order = order,
+            raceId = raceId,
+            genderId = gender?.id,
+            createTime = createdTime?.wireValue,
+        )
+    }
+}
+
+data class GlamourSearchSelection @JvmOverloads constructor(
     val keywords: String,
     val searchByEquipment: Boolean = false,
     val searchByGlasses: Boolean = false,
     val searchByOrnament: Boolean = false,
     val displayTitle: String = keywords,
-)
+    val equipmentId: Int? = null,
+    val glassesId: Int? = null,
+    val ornamentId: Int? = null,
+) {
+    val resolvedEquipmentId: Int?
+        get() = equipmentId ?: keywords.toIntOrNull()?.takeIf { searchByEquipment }
+
+    val resolvedGlassesId: Int?
+        get() = glassesId ?: keywords.toIntOrNull()?.takeIf { searchByGlasses }
+
+    val resolvedOrnamentId: Int?
+        get() = ornamentId ?: keywords.toIntOrNull()?.takeIf { searchByOrnament }
+}
 
 data class GlamourListRequest(
     val source: GlamourListSource = GlamourListSource.Community,
@@ -47,12 +101,15 @@ data class GlamourFavoriteFolder(
 )
 
 data class GlamourProfileStatistics(val posts: Int, val likes: Int, val favorites: Int)
-data class GlamourAuthorProfile(
+data class GlamourAuthorProfile @JvmOverloads constructor(
     val author: GlamourAuthor,
     val profile: String?,
     val followingCount: Int,
     val followerCount: Int,
     val relation: Int,
+    val guildName: String? = null,
+    val playTime: String? = null,
+    val badges: List<String> = emptyList(),
 ) {
     val isFollowing: Boolean get() = relation in 2..3
 }
@@ -87,7 +144,7 @@ data class GlamourAuthor(
     val avatarUrl: String?,
 )
 
-data class GlamourListingSummary(
+data class GlamourListingSummary @JvmOverloads constructor(
     val id: Int,
     val title: String,
     val description: String,
@@ -103,9 +160,11 @@ data class GlamourListingSummary(
     val genderIds: List<Int>,
     /** Whether the listing is eligible for the fashion coupon badge. */
     val isCouponEligible: Boolean = false,
+    /** Whether the author pinned this listing (`is_user_top == 1`). */
+    val isPinned: Boolean = false,
 )
 
-data class GlamourDetail(
+data class GlamourDetail @JvmOverloads constructor(
     val id: Int,
     val title: String,
     val description: String,
@@ -129,6 +188,8 @@ data class GlamourDetail(
     val jobs: List<GlamourJob> = emptyList(),
     /** Author-declared applicable genders: 1 male, 2 female; unknown IDs are retained. */
     val genderIds: List<Int> = emptyList(),
+    /** Race IDs corresponding to [raceNames], used for recommendations. */
+    val raceIds: List<Int> = emptyList(),
 )
 
 data class GlamourDetailTag(
@@ -147,23 +208,36 @@ data class GlamourJob(val id: Int, val name: String)
 
 data class GlamourAccessory(val id: Int, val name: String, val iconId: String?)
 
-data class GlamourEquipment(
+data class GlamourEquipment @JvmOverloads constructor(
     val slot: String,
     val equipmentId: Int?,
     val name: String?,
     val iconId: String?,
     val dyeIds: List<Int>,
     val dyes: List<GlamourDye>,
+    val isMallFashion: Boolean = false,
+    val mallUrl: String? = null,
 ) {
     val dyeSlotCount: Int get() = dyeIds.size.coerceAtMost(2)
+    fun hasDye(index: Int): Boolean = index in dyeIds.indices && dyeIds[index] >= 0
     fun dye(index: Int): GlamourDye? = dyeIds.getOrNull(index)?.takeIf { it >= 0 }
         ?.let { id -> dyes.firstOrNull { it.id == id } }
 }
 
-data class GlamourDye(val id: Int, val name: String, val color: String?)
+data class GlamourDye(val id: Int, val name: String, val color: String?) {
+    val displayColor: String?
+        get() = color?.takeIf {
+            it.startsWith("#") && it.length == 7 &&
+                it.drop(1).all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' }
+        }
+
+    val displayName: String
+        get() = name.replace("染剂", "").trim()
+}
 
 sealed class GlamourException(message: String) : Exception(message) {
     data object AuthenticationRequired : GlamourException("Rising Stones identity is required")
+    data object IdentityConflict : GlamourException("Rising Stones identity is active on another device")
     data object MissingPayload : GlamourException("The Rising Stones glamour service returned no data")
     data object MissingDefaultFavoriteFolder : GlamourException("The default favorite folder is unavailable")
     data class Business(val code: Int, val reason: String?) :

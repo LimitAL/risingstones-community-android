@@ -14,6 +14,7 @@ import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
 import top.cxmeow.risingstones.feature.personaldata.domain.FrontlinePeriodKind
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataBoard
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataException
+import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataOpenAcknowledgeType
 import top.cxmeow.risingstones.network.RisingStonesHttpClient
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
 import top.cxmeow.risingstones.network.RisingStonesHttpResponse
@@ -199,6 +200,60 @@ class PersonalDataApiServiceTest {
         for (territory in listOf("968.5", "NaN", "Infinity", "2147483648")) {
             assertTrue(numericUltimate("1", territory).summaries.isEmpty())
         }
+    }
+
+    @Test
+    fun acknowledgeDataOpenAccepts10000And10002AndSendsExactQuery(): Unit = runBlocking {
+        val requests = mutableListOf<RisingStonesHttpRequest>()
+        val codes = ArrayDeque(listOf(10000, 10002, 10001))
+        val service = service(object : RisingStonesHttpClient {
+            override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+                requests += request
+                val code = codes.removeFirst()
+                return RisingStonesHttpResponse(200, emptyMap(), """{"code":$code}""".encodeToByteArray())
+            }
+        })
+        service.acknowledgeDataOpen(PersonalDataOpenAcknowledgeType.Frontline)
+        service.acknowledgeDataOpen("page_a")
+        assertEquals(2, requests.size)
+        assertEquals("/api/home/sysMsg/myDataOpen", requests[0].url.toHttpUrl().encodedPath)
+        assertEquals("pvp", requests[0].url.toHttpUrl().queryParameter("type"))
+        assertEquals("session-1", requests[0].url.toHttpUrl().queryParameter("tempsuid"))
+        assertEquals("page_a", requests[1].url.toHttpUrl().queryParameter("type"))
+
+        val error = org.junit.Assert.assertThrows(PersonalDataException.Business::class.java) {
+            runBlocking { service.acknowledgeDataOpen("jue") }
+        }
+        assertEquals(10001, error.code)
+
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { service.acknowledgeDataOpen("invalid_type") }
+        }
+
+        val unauthenticated = PersonalDataApiService(
+            RisingStonesPublicApiClient(PersonalDataTransport(), listOf("https://rising.test")),
+            NoPersonalDataCredential,
+            temporarySessionId = "session-1",
+        )
+        org.junit.Assert.assertThrows(PersonalDataException.AuthenticationRequired::class.java) {
+            runBlocking { unauthenticated.acknowledgeDataOpen("pvp") }
+        }
+    }
+
+    @Test
+    fun generatesFreshTempSuidPerRequestByDefault() = runBlocking {
+        val transport = PersonalDataTransport()
+        val api = PersonalDataApiService(
+            RisingStonesPublicApiClient(transport, listOf("https://rising.test")),
+            PersonalDataCredential,
+        )
+
+        api.fetchAvailability()
+        api.fetchAvailability()
+
+        val suid1 = transport.requests[0].url.toHttpUrl().queryParameter("tempsuid")
+        val suid2 = transport.requests[1].url.toHttpUrl().queryParameter("tempsuid")
+        assertTrue(!suid1.isNullOrBlank() && !suid2.isNullOrBlank() && suid1 != suid2)
     }
 
     private fun service(rising: RisingStonesHttpClient) = PersonalDataApiService(

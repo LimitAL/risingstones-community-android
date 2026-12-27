@@ -1,6 +1,18 @@
 package top.cxmeow.risingstones.feature.personaldata.domain
 
-enum class PersonalDataShareKind { Fishing, Savage, Glamour, Frontline, Ultimate, Occult }
+enum class PersonalDataShareKind {
+    Fishing,
+    Savage,
+    Glamour,
+    Frontline,
+    Ultimate,
+    Occult,
+    DeepDungeon,
+    Overview,
+    FrontlineWeekly,
+    FrontlineBattlefield,
+    UltimateEncounter,
+}
 
 sealed interface PersonalDataShareOptional<out T> {
     data class Known<T>(val value: T) : PersonalDataShareOptional<T>

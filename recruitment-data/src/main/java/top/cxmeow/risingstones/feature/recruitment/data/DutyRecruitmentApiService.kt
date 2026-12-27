@@ -1,13 +1,10 @@
 package top.cxmeow.risingstones.feature.recruitment.data
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -19,6 +16,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import top.cxmeow.risingstones.core.auth.RisingStonesCapabilityAttemptGuard
+import top.cxmeow.risingstones.core.auth.RisingStonesCapabilityScopeProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesExplicitCapabilityProvider
 import top.cxmeow.risingstones.core.auth.RisingStonesAuthenticationRequirement
 import top.cxmeow.risingstones.core.auth.RisingStonesCapability
@@ -27,6 +26,35 @@ import top.cxmeow.risingstones.core.auth.RisingStonesIdentityConflictResolver
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestAuthorizer
 import top.cxmeow.risingstones.core.auth.RisingStonesRequestContext
 import top.cxmeow.risingstones.core.auth.RisingStonesSessionProvider
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityPublishKind
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentCreateDraft
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentEditSeed
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentManagementService
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentPublishingService
+import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentUpdateDraft
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentCreateResult
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentEditSeed
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentEditingService
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentManager
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentPolishAndResponseService
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentRelistOptions
+import top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentUpdateDraft
+import top.cxmeow.risingstones.feature.recruitment.domain.GuildMembership
+import top.cxmeow.risingstones.feature.recruitment.domain.GuildRecruitmentEditSeed
+import top.cxmeow.risingstones.feature.recruitment.domain.GuildRecruitmentEligibility
+import top.cxmeow.risingstones.feature.recruitment.domain.GuildRecruitmentSubmission
+import top.cxmeow.risingstones.feature.recruitment.domain.MyCommunityRecruitmentPage
+import top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentPage
+import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentEditContext
+import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentProfileAndInteractionService
+import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentResponsePage
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityDraft
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayManagementService
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberDraft
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentEditSeed
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentSubmission
+import top.cxmeow.risingstones.feature.recruitment.domain.StarredRolePlayRecruitment
+import top.cxmeow.risingstones.feature.recruitment.domain.UserCommunityRecruitmentPage
 import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentAuthorService
 import top.cxmeow.risingstones.feature.recruitment.domain.RecruitmentActionEligibilityService
 import top.cxmeow.risingstones.feature.recruitment.domain.CommunityRecruitmentAuthorPage
@@ -71,6 +99,8 @@ import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentCar
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentMember
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivity
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityDetail
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityPage
+import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayActivityQuery
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayDirectoryService
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberDetail
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayMemberPage
@@ -85,19 +115,61 @@ import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentSub
 import top.cxmeow.risingstones.feature.recruitment.domain.RolePlayRecruitmentType
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
 import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
 
-class DutyRecruitmentApiService(
+class DutyRecruitmentApiService @JvmOverloads constructor(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
-    private val temporarySessionId: String = UUID.randomUUID().toString(),
+    private val temporarySessionId: String? = null,
 ) : RecruitmentBrowsingService, RecruitmentResponseEligibilityService, RecruitmentActionEligibilityService,
-    RolePlayDirectoryService, RecruitmentAuthorService, top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentReader {
-    private val rolePlayDirectory = RolePlayDirectoryApiReader(temporarySessionId) { perform(it) }
+    RolePlayDirectoryService, RecruitmentAuthorService, top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentReader,
+    DutyRecruitmentManager, DutyRecruitmentEditingService, CommunityRecruitmentPublishingService,
+    DutyRecruitmentPolishAndResponseService, CommunityRecruitmentManagementService,
+    RecruitmentProfileAndInteractionService, RolePlayManagementService {
+    private var tempSuidGenerator: () -> String = {
+        temporarySessionId ?: RisingStonesTempSuid.newTempSuid()
+    }
+
+    constructor(
+        client: RisingStonesPublicApiClient,
+        sessionProvider: RisingStonesSessionProvider,
+        json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
+        tempSuidGenerator: () -> String,
+    ) : this(client, sessionProvider, json, temporarySessionId = null) {
+        this.tempSuidGenerator = tempSuidGenerator
+    }
+
+    private fun nextTempSuid(): String = tempSuidGenerator()
+
+    private val rolePlayDirectory = RolePlayDirectoryApiReader(::nextTempSuid) { perform(it) }
+    private val publishingDelegate = DutyRecruitmentPublishingDelegate(
+        json = json,
+        nextTempSuid = ::nextTempSuid,
+        performGet = { req -> perform(req, required = true, readCapability = preferredAuthenticatedReadCapability()) },
+        fetchAreas = ::fetchAreas,
+        fetchOptions = ::fetchOptions,
+        sendRawMutation = ::executeRawMutation,
+    )
+    private val managementDelegate = DutyRecruitmentManagementDelegate(
+        nextTempSuid = ::nextTempSuid,
+        performGet = { req, required ->
+            perform(
+                req,
+                required = required,
+                readCapability = if (required) preferredAuthenticatedReadCapability() else null,
+            )
+        },
+        writeForm = { path, fields -> writeForm(path, fields) { it } },
+        writeJson = { path, method, body -> writeJson(path, method, body) },
+        mapReviewRow = { row -> row.toRolePlayReview() },
+    )
 
     override val canPerformAuthenticatedWrites: Boolean
         get() = RisingStonesCapability.RecruitmentWrite in sessionProvider.capabilities
@@ -112,7 +184,7 @@ class DutyRecruitmentApiService(
     override suspend fun fetchMyDutyRecruitmentPage(page: Int): top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentReadPage {
         require(page > 0)
         val response = perform(RisingStonesApiRequest("api/home/recruit/myFbRecruitList", query = listOf(
-            q("page", page), q("limit", 10), q("tempsuid", temporarySessionId))),
+            q("page", page), q("limit", 10), q("tempsuid", nextTempSuid()))),
             required = true, readCapability = RisingStonesCapability.AccountRead)
         if ((response["code"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() != 10000) throw DutyRecruitmentException.Business(-1, response.text("msg", "message"))
         val payload = response.obj("data") ?: throw DutyRecruitmentException.MissingPayload
@@ -124,7 +196,7 @@ class DutyRecruitmentApiService(
             val summary = exactId?.let { dutySummary(raw) }
             if (summary == null) { invalid++; null }
             else if (!seen.add(summary.id)) { duplicates++; null }
-            else top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentReadItem(summary, (row?.get("status") as? JsonPrimitive)?.contentOrNull?.toIntOrNull())
+            else top.cxmeow.risingstones.feature.recruitment.domain.MyDutyRecruitmentReadItem(summary, (row["status"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull())
         }
         val count = (payload["count"] as? JsonPrimitive)?.takeUnless { it.content == "true" || it.content == "false" }
             ?.contentOrNull?.toLongOrNull()?.takeIf { it >= 0 }
@@ -179,8 +251,8 @@ class DutyRecruitmentApiService(
             dueDay = row.int("due_day", "dueDay") ?: 0,
             createdAt = row.instant("created_at", "createdAt"),
             lastResponseTime = row.instant("last_response_time", "lastResponseTime"),
-            isResponded = row.int("is_response", "isResponse") == 1,
-            isShare = row.int("is_share", "isShare") == 1,
+            isResponded = (row.int("is_response", "isResponse") ?: 0) != 0,
+            isShare = (row.int("is_share", "isShare") ?: 0) != 0,
             relation = row.int("relation"),
             createdBy = row.text("created_by", "createdBy"),
         )
@@ -200,8 +272,10 @@ class DutyRecruitmentApiService(
             top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentJobGroup(name,
                 rows.mapNotNull { (it as? JsonObject)?.job() })
         }
-        // Keep the existing flat-map response order and last duplicate-ID winner for old consumers.
-        val jobs = sourceGroups.flatMap { it.jobs }.associateBy(DutyRecruitmentJob::id)
+        // Keep the first duplicate-ID job matching iOS uniquingKeysWith.
+        val jobs = buildMap<String, DutyRecruitmentJob> {
+            sourceGroups.flatMap { it.jobs }.forEach { job -> putIfAbsent(job.id, job) }
+        }
         val officialOrder = listOf("职能分类", "防护职业", "治疗职业", "近战职业", "远程物理职业", "远程魔法职业", "限制职业")
         val groups = sourceGroups.filter { it.jobs.isNotEmpty() }.sortedWith(
             compareBy<top.cxmeow.risingstones.feature.recruitment.domain.DutyRecruitmentJobGroup> {
@@ -278,9 +352,9 @@ class DutyRecruitmentApiService(
         val items = rows.mapNotNull { (it as? JsonObject)?.communitySummary(query.kind) }
         return CommunityRecruitmentAuthorPage(
             CommunityRecruitmentPage(items, payload.int("count") ?: items.size, query.page.coerceAtLeast(1)),
-            // The mobile list card does not establish a community author identity.
-            // Only the separately verified detail payload exposes this navigation target.
-            emptyMap(),
+            authorIndex(rows, items.map { it.id }) { row ->
+                row.takeIf { it.communitySummary(query.kind) != null }?.int("id")
+            },
         )
     }
 
@@ -303,7 +377,7 @@ class DutyRecruitmentApiService(
     }
 
     private suspend fun fetchCommunityRow(id: Int, kind: CommunityRecruitmentKind): JsonObject = perform(
-        RisingStonesApiRequest(kind.detailEndpoint, query = listOf(q("id", id), q("tempsuid", temporarySessionId))),
+        RisingStonesApiRequest(kind.detailEndpoint, query = listOf(q("id", id), q("tempsuid", nextTempSuid()))),
         required = kind.requiresAuthentication,
     ).obj("data") ?: throw DutyRecruitmentException.MissingPayload
 
@@ -357,7 +431,10 @@ class DutyRecruitmentApiService(
         }
         return try {
             val identity = perform(
-                RisingStonesApiRequest("api/home/groupAndRole/getCharacterBindInfo", query = listOf(q("platform", 1))),
+                RisingStonesApiRequest(
+                    "api/home/groupAndRole/getCharacterBindInfo",
+                    query = listOf(q("platform", 2), q("tempsuid", nextTempSuid())),
+                ),
                 required = true,
                 readCapability = readCapability,
             ).obj("data") ?: return null
@@ -402,6 +479,9 @@ class DutyRecruitmentApiService(
     override suspend fun fetchRolePlayActivities(recruitmentId: Int): List<RolePlayActivity> =
         rolePlayDirectory.activities(recruitmentId)
 
+    override suspend fun fetchRolePlayActivityPage(query: RolePlayActivityQuery): RolePlayActivityPage =
+        rolePlayDirectory.activities(query)
+
     override suspend fun fetchRolePlayActivityDetail(id: Int): RolePlayActivityDetail = rolePlayDirectory.activity(id)
 
     override suspend fun fetchRolePlayReviews(id: Int, page: Int, limit: Int): RolePlayRecruitmentReviewPage =
@@ -417,34 +497,39 @@ class DutyRecruitmentApiService(
                 "api/home/recruit/recruitRpCommentDetail",
                 query = listOf(
                     q("id", query.recruitmentId), q("order", query.order.wireValue), q("page", query.page.coerceAtLeast(1)),
-                    q("limit", normalizedLimit), q("tempsuid", temporarySessionId),
+                    q("limit", normalizedLimit), q("tempsuid", nextTempSuid()),
                 ),
             ),
         ).obj("data") ?: throw DutyRecruitmentException.MissingPayload
         val rows = data.requiredArray("rows")
         val items = rows.mapNotNull { value ->
-            val row = value as? JsonObject ?: return@mapNotNull null
-            val contentHtml = row.text("mask_content") ?: return@mapNotNull null
-            RolePlayRecruitmentReview(
-                id = row.text("id") ?: return@mapNotNull null,
-                authorName = row.text("character_name") ?: return@mapNotNull null,
-                avatarUrl = row.text("avatar"),
-                location = location(row.text("area_name"), row.text("group_name")),
-                content = contentHtml.plainText(),
-                score = row.text("score"),
-                likeCount = row.int("like_count") ?: 0,
-                isLiked = row.int("is_like") == 1,
-                createdAt = row.instant("created_at"),
-                imageUrls = row.text("comment_pic").imageUrls(),
-                childCount = row.int("children_count") ?: 0,
-                contentHtml = contentHtml,
-            )
+            (value as? JsonObject)?.toRolePlayReview()
         }
         return RolePlayReviewAuthorPage(
-            RolePlayRecruitmentReviewPage(items, query.page.coerceAtLeast(1), rows.size >= normalizedLimit),
+            RolePlayRecruitmentReviewPage(items, query.page.coerceAtLeast(1), rows.size >= normalizedLimit, data.int("count")),
             authorIndex(rows, items.map { it.id }) { row ->
                 row.text("id")?.takeIf { row.text("character_name") != null && row.text("mask_content") != null }
             },
+        )
+    }
+
+    private fun JsonObject.toRolePlayReview(): RolePlayRecruitmentReview? {
+        val contentHtml = text("mask_content") ?: return null
+        val rawLikeCount = int("like_count")
+        return RolePlayRecruitmentReview(
+            id = text("id") ?: return null,
+            authorName = text("character_name") ?: return null,
+            avatarUrl = text("avatar"),
+            location = location(text("area_name"), text("group_name")),
+            content = contentHtml.plainText(),
+            score = text("score"),
+            likeCount = rawLikeCount ?: 0,
+            isLiked = int("is_like") == 1,
+            createdAt = instant("created_at"),
+            imageUrls = text("comment_pic").imageUrls(),
+            childCount = int("children_count") ?: 0,
+            contentHtml = contentHtml,
+            sourceLikeCount = rawLikeCount,
         )
     }
 
@@ -465,7 +550,7 @@ class DutyRecruitmentApiService(
                 "api/home/recruit/recruitRpSubCommentDetail",
                 query = listOf(
                     q("root_parent", rootParentId), q("order", "earliest"), q("page", page.coerceAtLeast(1)),
-                    q("limit", normalizedLimit), q("tempsuid", temporarySessionId),
+                    q("limit", normalizedLimit), q("tempsuid", nextTempSuid()),
                 ),
             ),
         ).obj("data") ?: throw DutyRecruitmentException.MissingPayload
@@ -495,7 +580,7 @@ class DutyRecruitmentApiService(
         val values = perform(
             RisingStonesApiRequest(
                 "api/home/recruit/getRecruitRpScoreListByRpId",
-                query = listOf(q("id", id), q("tempsuid", temporarySessionId)),
+                query = listOf(q("id", id), q("tempsuid", nextTempSuid())),
             ),
         ).requiredArray("data").take(5).map { (it as? JsonPrimitive)?.flexInt() ?: 0 }.toMutableList()
         while (values.size < 5) values += 0
@@ -503,10 +588,389 @@ class DutyRecruitmentApiService(
     }
 
     override suspend fun likeRolePlayReview(id: String): Int = writeForm(
-        "api/home/recruit/rpCommentlike", listOf("id" to id, "type" to "2"),
+        "api/home/recruit/rpCommentlike", listOf("id" to id),
     ) { envelope ->
-        envelope.int("data")?.takeIf { it == -1 || it == 1 }
-            ?: throw DutyRecruitmentException.MissingPayload
+        envelope.int("data") ?: throw DutyRecruitmentException.MissingPayload
+    }
+
+    override suspend fun respondToGuildRecruitment(id: Int, contactInfo: String): String? =
+        response("api/home/recruit/responseRecruitGuild", id, contactInfo)
+
+    override suspend fun respondToOtherRecruitment(id: Int, contactInfo: String): String? =
+        response("api/home/recruit/responseRecruitOther", id, contactInfo)
+
+    // MARK: - DutyRecruitmentManager
+
+    override suspend fun fetchMine(page: Int, limit: Int): MyDutyRecruitmentPage =
+        managementDelegate.fetchMyDutyRecruitments(page, limit)
+
+    override suspend fun unlist(id: Int) =
+        managementDelegate.unlistDutyRecruitment(id)
+
+    override suspend fun relist(id: Int, options: DutyRecruitmentRelistOptions) =
+        managementDelegate.relistDutyRecruitment(id, options)
+
+    override suspend fun delete(id: Int) =
+        managementDelegate.deleteDutyRecruitment(id)
+
+    // MARK: - DutyRecruitmentEditingService
+
+    override suspend fun fetchDutyRecruitmentEditSeed(id: Int): DutyRecruitmentEditSeed =
+        publishingDelegate.fetchDutyEditSeed(id)
+
+    override suspend fun updateDutyRecruitment(draft: DutyRecruitmentUpdateDraft): String? =
+        publishingDelegate.updateDutyRecruitment(draft)
+
+    // MARK: - CommunityRecruitmentPublishingService
+
+    override suspend fun createCommunityRecruitment(draft: CommunityRecruitmentCreateDraft): DutyRecruitmentCreateResult =
+        publishingDelegate.createCommunityRecruitment(draft)
+
+    override suspend fun fetchCommunityRecruitmentEditSeed(
+        kind: CommunityPublishKind,
+        id: Int,
+    ): CommunityRecruitmentEditSeed = publishingDelegate.fetchCommunityEditSeed(kind, id)
+
+    override suspend fun updateCommunityRecruitment(draft: CommunityRecruitmentUpdateDraft): String? =
+        publishingDelegate.updateCommunityRecruitment(draft)
+
+    override suspend fun fetchGuildMembership(): GuildMembership =
+        publishingDelegate.fetchGuildMembership()
+
+    override suspend fun fetchGuildRecruitmentEligibility(): GuildRecruitmentEligibility =
+        publishingDelegate.fetchGuildEligibility()
+
+    override suspend fun saveGuildRecruitment(
+        submission: GuildRecruitmentSubmission,
+        existing: RecruitmentEditContext?,
+    ): DutyRecruitmentCreateResult = publishingDelegate.saveGuildRecruitment(submission, existing)
+
+    override suspend fun fetchRolePlayRecruitmentAreas(): List<CommunityRecruitmentArea> =
+        publishingDelegate.fetchRolePlayRecruitmentAreas()
+
+    override suspend fun createRolePlayRecruitment(
+        submission: RolePlayRecruitmentSubmission,
+    ): DutyRecruitmentCreateResult = publishingDelegate.createRolePlayRecruitment(submission)
+
+    override suspend fun fetchRolePlayRecruitmentEditSeed(id: Int): RolePlayRecruitmentEditSeed =
+        publishingDelegate.fetchRolePlayEditSeed(id)
+
+    override suspend fun updateRolePlayRecruitment(
+        submission: RolePlayRecruitmentSubmission,
+        context: RecruitmentEditContext,
+    ): String? = publishingDelegate.updateRolePlayRecruitment(submission, context)
+
+    // MARK: - DutyRecruitmentPolishAndResponseService
+
+    override suspend fun polishDutyRecruitment(id: Int) =
+        managementDelegate.polishDutyRecruitment(id)
+
+    override suspend fun oneKeyPolishRecruitments(): String? =
+        managementDelegate.oneKeyPolishRecruitments()
+
+    override suspend fun fetchDutyRecruitmentResponses(
+        id: Int,
+        page: Int,
+        limit: Int,
+    ): RecruitmentResponsePage = managementDelegate.fetchDutyRecruitmentResponses(id, page, limit)
+
+    // MARK: - CommunityRecruitmentManagementService
+
+    override suspend fun fetchMyCommunityRecruitments(
+        kind: CommunityRecruitmentKind,
+        page: Int,
+        limit: Int,
+        ownerUuid: String?,
+    ): MyCommunityRecruitmentPage = managementDelegate.fetchMyCommunityRecruitments(kind, page, limit, ownerUuid)
+
+    override suspend fun unlistCommunityRecruitment(kind: CommunityRecruitmentKind, id: Int) =
+        managementDelegate.unlistCommunityRecruitment(kind, id)
+
+    override suspend fun relistCommunityRecruitment(
+        kind: CommunityRecruitmentKind,
+        id: Int,
+        options: DutyRecruitmentRelistOptions,
+    ) = managementDelegate.relistCommunityRecruitment(kind, id, options)
+
+    override suspend fun deleteCommunityRecruitment(kind: CommunityRecruitmentKind, id: Int) =
+        managementDelegate.deleteCommunityRecruitment(kind, id)
+
+    override suspend fun polishCommunityRecruitment(kind: CommunityRecruitmentKind, id: Int) =
+        managementDelegate.polishCommunityRecruitment(kind, id)
+
+    override suspend fun fetchCommunityRecruitmentResponses(
+        kind: CommunityRecruitmentKind,
+        id: Int,
+        page: Int,
+        limit: Int,
+    ): RecruitmentResponsePage = managementDelegate.fetchCommunityRecruitmentResponses(kind, id, page, limit)
+
+    // MARK: - RecruitmentProfileAndInteractionService
+
+    override suspend fun fetchUserDutyRecruitments(
+        uuid: String,
+        page: Int,
+        limit: Int,
+    ): MyDutyRecruitmentPage = managementDelegate.fetchUserDutyRecruitments(uuid, page, limit)
+
+    override suspend fun fetchUserCommunityRecruitments(
+        uuid: String,
+        kind: CommunityRecruitmentKind,
+        page: Int,
+        limit: Int,
+    ): UserCommunityRecruitmentPage = managementDelegate.fetchUserCommunityRecruitments(uuid, kind, page, limit)
+
+    override suspend fun toggleRolePlayStar(id: Int): Boolean =
+        managementDelegate.toggleRolePlayStar(id)
+
+    override suspend fun fetchStarredRolePlayRecruitments(): List<StarredRolePlayRecruitment> =
+        managementDelegate.fetchStarredRolePlayRecruitments()
+
+    // MARK: - RolePlayManagementService
+
+    override suspend fun createRolePlayActivity(draft: RolePlayActivityDraft): Int? =
+        managementDelegate.createRolePlayActivity(draft)
+
+    override suspend fun updateRolePlayActivity(draft: RolePlayActivityDraft) =
+        managementDelegate.updateRolePlayActivity(draft)
+
+    override suspend fun shelveRolePlayActivity(id: Int, isListed: Boolean) =
+        managementDelegate.shelveRolePlayActivity(id, isListed)
+
+    override suspend fun deleteRolePlayActivity(id: Int) =
+        managementDelegate.deleteRolePlayActivity(id)
+
+    override suspend fun createRolePlayMember(draft: RolePlayMemberDraft): Int? =
+        managementDelegate.createRolePlayMember(draft)
+
+    override suspend fun updateRolePlayMember(draft: RolePlayMemberDraft) =
+        managementDelegate.updateRolePlayMember(draft)
+
+    override suspend fun deleteRolePlayMember(id: Int) =
+        managementDelegate.deleteRolePlayMember(id)
+
+    override suspend fun sortRolePlayMembers(rpId: Int, memberIds: List<Int>) =
+        managementDelegate.sortRolePlayMembers(rpId, memberIds)
+
+    override suspend fun fetchRolePlayMyReviews(
+        id: Int,
+        page: Int,
+        limit: Int,
+    ): RolePlayRecruitmentReviewPage = managementDelegate.fetchRolePlayMyReviews(id, page, limit)
+
+    private fun preferredAuthenticatedReadCapability(): RisingStonesCapability = when {
+        RisingStonesCapability.RecruitmentWrite in sessionProvider.capabilities -> RisingStonesCapability.RecruitmentWrite
+        RisingStonesCapability.RecruitmentAuthenticated in sessionProvider.capabilities -> RisingStonesCapability.RecruitmentAuthenticated
+        RisingStonesCapability.AccountRead in sessionProvider.capabilities -> RisingStonesCapability.AccountRead
+        else -> RisingStonesCapability.RecruitmentAuthenticated
+    }
+
+    private suspend fun writeJson(
+        path: String,
+        method: RisingStonesHttpMethod,
+        body: JsonObject,
+    ): JsonObject {
+        val request = RisingStonesApiRequest(
+            path = path,
+            method = method,
+            query = listOf(q("tempsuid", nextTempSuid())),
+            body = body.toString().toByteArray(Charsets.UTF_8),
+            contentType = "application/json",
+        )
+        return executeJsonOrFormMutation(request)
+    }
+
+    private suspend fun executeJsonOrFormMutation(request: RisingStonesApiRequest): JsonObject {
+        val scopeProvider = sessionProvider as? RisingStonesCapabilityScopeProvider
+        if (scopeProvider != null) {
+            val scope = scopeProvider.captureCapabilityScope(setOf(RisingStonesCapability.RecruitmentWrite))
+                ?: throw DutyRecruitmentException.AuthenticationRequired
+            try {
+                val context = RisingStonesRequestContext(
+                    path = request.path,
+                    requirement = RisingStonesAuthenticationRequirement.Required,
+                    capability = RisingStonesCapability.RecruitmentWrite,
+                )
+                val attempt = scope.beginCapabilityAttempt(context)
+                    ?: throw DutyRecruitmentException.AuthenticationRequired
+                try {
+                    val headers = attempt.authorizer.headers(
+                        request.path,
+                        RisingStonesCapability.RecruitmentWrite,
+                        RisingStonesAuthenticationRequirement.Required,
+                    )
+                    if (!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent() != true) {
+                        throw DutyRecruitmentException.AuthenticationRequired
+                    }
+                    val envelope = executeVerifiedEnvelope(request.copy(headers = request.headers + headers))
+                    if (!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent() != true) {
+                        throw CancellationException("Recruitment actor changed")
+                    }
+                    if (!attempt.complete()) throw DutyRecruitmentException.AuthenticationRequired
+                    return envelope
+                } finally {
+                    attempt.close()
+                }
+            } finally {
+                scope.close()
+            }
+        }
+        val explicit = sessionProvider as? RisingStonesExplicitCapabilityProvider
+            ?: return perform(request, required = true, mutation = true)
+        val context = RisingStonesRequestContext(
+            path = request.path,
+            requirement = RisingStonesAuthenticationRequirement.Required,
+            capability = RisingStonesCapability.RecruitmentWrite,
+        )
+        val attempt = explicit.beginCapabilityAttempt(context)
+            ?: throw DutyRecruitmentException.AuthenticationRequired
+        try {
+            val headers = attempt.authorizer.headers(
+                request.path,
+                RisingStonesCapability.RecruitmentWrite,
+                RisingStonesAuthenticationRequirement.Required,
+            )
+            val envelope = executeVerifiedEnvelope(request.copy(headers = request.headers + headers))
+            if (!attempt.complete()) throw DutyRecruitmentException.AuthenticationRequired
+            return envelope
+        } finally {
+            attempt.close()
+        }
+    }
+
+    private suspend fun executeVerifiedEnvelope(request: RisingStonesApiRequest): JsonObject {
+        val response = try {
+            client.execute(request)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (!RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) &&
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+            ) {
+                revalidateWithoutReplay()
+                throw DutyRecruitmentException.AuthenticationRequired
+            }
+            throw error
+        }
+        if (response.statusCode !in 200..299) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+                revalidateWithoutReplay()
+                throw DutyRecruitmentException.AuthenticationRequired
+            }
+            throw RisingStonesHttpException.ServerResponse(response.statusCode, response.body)
+        }
+        val envelope = try {
+            json.parseToJsonElement(response.body.decodeToString()).jsonObject
+        } catch (_: IllegalArgumentException) {
+            throw DutyRecruitmentException.MissingPayload
+        }
+        val code = envelope.int("code") ?: 0
+        if (RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope)) {
+            revalidateWithoutReplay()
+            throw DutyRecruitmentException.AuthenticationRequired
+        }
+        if (!RisingStonesResponsePolicy.isStrictSuccess(code)) {
+            throw DutyRecruitmentException.Business(code, envelope.text("msg", "message"))
+        }
+        return envelope
+    }
+
+    private suspend fun executeRawMutation(request: RisingStonesApiRequest): Pair<Int, ByteArray> {
+        val scopeProvider = sessionProvider as? RisingStonesCapabilityScopeProvider
+        if (scopeProvider != null) {
+            val scope = scopeProvider.captureCapabilityScope(setOf(RisingStonesCapability.RecruitmentWrite))
+                ?: throw DutyRecruitmentException.AuthenticationRequired
+            try {
+                val context = RisingStonesRequestContext(
+                    path = request.path,
+                    requirement = RisingStonesAuthenticationRequirement.Required,
+                    capability = RisingStonesCapability.RecruitmentWrite,
+                )
+                val attempt = scope.beginCapabilityAttempt(context)
+                    ?: throw DutyRecruitmentException.AuthenticationRequired
+                try {
+                    val headers = attempt.authorizer.headers(
+                        request.path,
+                        RisingStonesCapability.RecruitmentWrite,
+                        RisingStonesAuthenticationRequirement.Required,
+                    )
+                    if (!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent() != true) {
+                        throw DutyRecruitmentException.AuthenticationRequired
+                    }
+                    val response = client.execute(request.copy(headers = request.headers + headers))
+                    if (!scope.isCurrent() || (attempt as? RisingStonesCapabilityAttemptGuard)?.isCurrent() != true) {
+                        throw CancellationException("Recruitment actor changed")
+                    }
+                    if (response.statusCode == 401 || response.statusCode == 403) {
+                        revalidateWithoutReplay()
+                    } else if (response.statusCode in 200..299) {
+                        val parsedCode = runCatching {
+                            (json.parseToJsonElement(response.body.decodeToString()) as? JsonObject)
+                                ?.get("code")?.let { el ->
+                                    (el as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+                                }
+                        }.getOrNull()
+                        if (parsedCode == 10000 && !attempt.complete()) {
+                            throw DutyRecruitmentException.AuthenticationRequired
+                        }
+                    }
+                    return response.statusCode to response.body
+                } finally {
+                    attempt.close()
+                }
+            } finally {
+                scope.close()
+            }
+        }
+        val explicit = sessionProvider as? RisingStonesExplicitCapabilityProvider
+        if (explicit != null) {
+            val context = RisingStonesRequestContext(
+                path = request.path,
+                requirement = RisingStonesAuthenticationRequirement.Required,
+                capability = RisingStonesCapability.RecruitmentWrite,
+            )
+            val attempt = explicit.beginCapabilityAttempt(context)
+                ?: throw DutyRecruitmentException.AuthenticationRequired
+            try {
+                val headers = attempt.authorizer.headers(
+                    request.path,
+                    RisingStonesCapability.RecruitmentWrite,
+                    RisingStonesAuthenticationRequirement.Required,
+                )
+                val response = client.execute(request.copy(headers = request.headers + headers))
+                if (response.statusCode == 401 || response.statusCode == 403) {
+                    revalidateWithoutReplay()
+                } else if (response.statusCode in 200..299) {
+                    val parsedCode = runCatching {
+                        (json.parseToJsonElement(response.body.decodeToString()) as? JsonObject)
+                            ?.get("code")?.let { el ->
+                                (el as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+                            }
+                    }.getOrNull()
+                    if (parsedCode == 10000 && !attempt.complete()) {
+                        throw DutyRecruitmentException.AuthenticationRequired
+                    }
+                }
+                return response.statusCode to response.body
+            } finally {
+                attempt.close()
+            }
+        }
+        if (RisingStonesCapability.RecruitmentWrite !in sessionProvider.capabilities) {
+            throw DutyRecruitmentException.AuthenticationRequired
+        }
+        val authorizer = sessionProvider.currentAuthorizer()
+            ?: throw DutyRecruitmentException.AuthenticationRequired
+        val headers = authorizer.headers(
+            request.path,
+            RisingStonesCapability.RecruitmentWrite,
+            RisingStonesAuthenticationRequirement.Required,
+        )
+        val response = client.execute(request.copy(headers = request.headers + headers))
+        if (response.statusCode == 401 || response.statusCode == 403) {
+            revalidateWithoutReplay()
+        }
+        return response.statusCode to response.body
     }
 
     private suspend fun response(path: String, id: Int, contactInfo: String): String? = writeForm(
@@ -547,13 +1011,11 @@ class DutyRecruitmentApiService(
         fields: List<Pair<String, String>>,
         map: (JsonObject) -> T,
     ): T {
-        val all = fields + ("tempsuid" to temporarySessionId)
-        val request = RisingStonesApiRequest(
+        val tempSuid = nextTempSuid()
+        val request = RisingStonesApiRequest.formPost(
             path = path,
-            method = RisingStonesHttpMethod.Post,
-            query = listOf(q("tempsuid", temporarySessionId)),
-            body = all.joinToString("&") { (key, value) -> "${key.encoded()}=${value.encoded()}" }.encodeToByteArray(),
-            contentType = "application/x-www-form-urlencoded; charset=utf-8",
+            query = listOf(q("tempsuid", tempSuid)),
+            fields = fields + ("tempsuid" to tempSuid),
         )
         val explicit = sessionProvider as? RisingStonesExplicitCapabilityProvider
         if (explicit == null) return map(perform(request, required = true, mutation = true))
@@ -581,11 +1043,11 @@ class DutyRecruitmentApiService(
                 throw DutyRecruitmentException.MissingPayload
             }
             val code = envelope.int("code") ?: 0
-            if (envelope.isAuthenticationFailure()) {
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope)) {
                 revalidateWithoutReplay()
                 throw DutyRecruitmentException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.accepts(code)) {
+            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) {
                 throw DutyRecruitmentException.Business(code, envelope.text("msg", "message"))
             }
             val result = map(envelope)
@@ -594,7 +1056,9 @@ class DutyRecruitmentApiService(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            if (!error.isHttpIdentityConflict() && error.isHttpAuthenticationFailure()) {
+            if (!RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) &&
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+            ) {
                 revalidateWithoutReplay()
                 throw DutyRecruitmentException.AuthenticationRequired
             }
@@ -624,7 +1088,9 @@ class DutyRecruitmentApiService(
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        if (!error.isHttpIdentityConflict() && error.isHttpAuthenticationFailure()) {
+        if (!RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) &&
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+        ) {
             throw DutyRecruitmentException.AuthenticationRequired
         }
         throw error
@@ -669,17 +1135,20 @@ class DutyRecruitmentApiService(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                if (initial != null && !error.isHttpIdentityConflict() && error.isHttpAuthenticationFailure()) {
+                if (initial != null &&
+                    !RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) &&
+                    RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+                ) {
                     revalidateWithoutReplay()
                 }
                 throw error
             }
             val code = response.int("code") ?: 0
-            if (response.isAuthenticationFailure()) {
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(response)) {
                 revalidateWithoutReplay()
                 throw DutyRecruitmentException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.accepts(code)) {
+            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) {
                 throw DutyRecruitmentException.Business(code, response.text("msg", "message"))
             }
             return response
@@ -691,30 +1160,30 @@ class DutyRecruitmentApiService(
             throw error
         } catch (error: Throwable) {
             when {
-                error.isHttpIdentityConflict() -> {
+                RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) -> {
                     recoveryAttempted = true
                     execute((sessionProvider as? RisingStonesIdentityConflictResolver)
                         ?.awaitIdentityConflictResolution() ?: throw error)
                 }
-                initial != null && error.isHttpAuthenticationFailure() -> {
+                initial != null && RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json) -> {
                     recoveryAttempted = true
                     execute(sessionProvider.refreshAuthorizer() ?: throw error)
                 }
                 else -> throw error
             }
         }
-        if (!recoveryAttempted && response.int("code") == 10105) {
+        if (!recoveryAttempted && RisingStonesIdentityConflictDetector.isIdentityConflict(response)) {
             response = execute(
                 (sessionProvider as? RisingStonesIdentityConflictResolver)
                     ?.awaitIdentityConflictResolution()
                     ?: throw DutyRecruitmentException.Business(10105, response.text("msg")),
             )
-        } else if (!recoveryAttempted && initial != null && response.isAuthenticationFailure()) {
+        } else if (!recoveryAttempted && initial != null && RisingStonesAuthFailureDetector.isAuthenticationFailure(response)) {
             sessionProvider.refreshAuthorizer()?.let { response = execute(it) }
         }
         val code = response.int("code") ?: 0
-        if (response.isAuthenticationFailure()) throw DutyRecruitmentException.AuthenticationRequired
-        if (!RisingStonesResponsePolicy.accepts(code)) throw DutyRecruitmentException.Business(code, response.text("msg", "message"))
+        if (RisingStonesAuthFailureDetector.isAuthenticationFailure(response)) throw DutyRecruitmentException.AuthenticationRequired
+        if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw DutyRecruitmentException.Business(code, response.text("msg", "message"))
         return response
     }
 
@@ -746,6 +1215,7 @@ class DutyRecruitmentApiService(
             requiredJobCodes = row.stringArray("need_job", "needJob"),
             roleCounts = row.roleCounts(),
             updatedAt = row.instant("sort_updated_time", "sortUpdatedTime", "updated_at", "updatedAt", "created_at", "createdAt"),
+            polishTime = row.instant("polish_time", "polishTime"),
         )
     }
 }
@@ -782,7 +1252,7 @@ private fun JsonObject.communitySummary(kind: CommunityRecruitmentKind): Communi
                 targetServer = targetLocation(),
                 weekdayTime = text("weekday_time"),
                 weekendTime = text("weekend_time"),
-                isResponded = int("is_response") == 1,
+                isResponded = (int("is_response") ?: 0) != 0,
                 recruiterContactInfo = null,
             )
             CommunityRecruitmentSummary(
@@ -793,12 +1263,22 @@ private fun JsonObject.communitySummary(kind: CommunityRecruitmentKind): Communi
         }
         CommunityRecruitmentKind.Guild -> {
             val name = text("guild_name") ?: return null
-            val labels = array("labelInfo").mapNotNull { (it as? JsonObject)?.text("name") } +
-                text("custom_label").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
+            val baseLabels = array("labelInfo").mapNotNull { (it as? JsonObject)?.text("name") }
+            val customLabel = text("custom_label")?.trim()?.takeIf(String::isNotEmpty)
+            val labels = if (customLabel != null) baseLabels + customLabel else baseLabels
             val card = GuildRecruitmentCard(
-                name, text("guild_tag"), location(text("area_name"), text("group_name")),
-                text("weekday_time"), text("weekend_time"), text("active_member_num"),
-                text("target_recruit_num"), labels.distinct(), text("cover_pic"),
+                guildName = name,
+                guildTag = text("guild_tag"),
+                server = location(text("area_name"), text("group_name")),
+                weekdayTime = text("weekday_time"),
+                weekendTime = text("weekend_time"),
+                activeMembers = text("active_member_num"),
+                recruitmentTarget = text("target_recruit_num"),
+                labels = labels.distinct(),
+                coverUrl = text("cover_pic"),
+                guildId = text("guild_id"),
+                isResponded = (int("is_response") ?: 0) != 0,
+                recruiterContactInfo = null,
             )
             CommunityRecruitmentSummary(id, kind, name, text("character_name"), null, card.server, targetLocation(), null, card.coverUrl, guild = card)
         }
@@ -806,12 +1286,19 @@ private fun JsonObject.communitySummary(kind: CommunityRecruitmentKind): Communi
             val category = text("category_name") ?: return null
             val title = text("title") ?: return null
             val author = text("character_name") ?: return null
-            val cover = text("cover_pic") ?: text("detail_pic").imageUrls().firstOrNull()
-                ?: DefaultOtherRecruitmentCover
+            val cover = text("cover_pic")?.trim()?.takeIf(String::isNotEmpty) ?: DefaultOtherRecruitmentCover
             val card = OtherRecruitmentCard(
-                category, title, text("detail_mask")?.plainText(), author,
-                location(text("area_name"), text("group_name")), text("avatar"), cover,
-                targetLocation(), int("response_num"),
+                categoryName = category,
+                title = title,
+                description = text("detail_mask")?.plainText(),
+                publisherName = author,
+                publisherServer = location(text("area_name"), text("group_name")),
+                publisherAvatarUrl = text("avatar"),
+                coverUrl = cover,
+                targetServer = targetLocation(),
+                responseCount = int("response_num"),
+                isResponded = (int("is_response") ?: 0) != 0,
+                recruiterContactInfo = null,
             )
             CommunityRecruitmentSummary(
                 id, kind, title, author, card.publisherAvatarUrl, card.publisherServer, card.targetServer,
@@ -821,9 +1308,13 @@ private fun JsonObject.communitySummary(kind: CommunityRecruitmentKind): Communi
         CommunityRecruitmentKind.RolePlay -> {
             val name = text("rp_name") ?: return null
             val card = RolePlayRecruitmentCard(
-                name, rolePlayTypes(), text("profile"), text("open_time"),
-                text("custom_label").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty),
-                text("cover_pic"),
+                name = name,
+                types = rolePlayTypes(),
+                profile = text("profile"),
+                openTime = text("open_time"),
+                labels = text("custom_label").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty),
+                coverUrl = text("cover_pic"),
+                isStarred = int("is_star")?.let { it == 1 },
             )
             CommunityRecruitmentSummary(
                 id, kind, name, text("character_name"), null,
@@ -838,13 +1329,15 @@ private fun JsonObject.communitySummary(kind: CommunityRecruitmentKind): Communi
 private fun JsonObject.communityDetailSummary(kind: CommunityRecruitmentKind): CommunityRecruitmentSummary? {
     val base = communitySummary(kind) ?: return null
     val user = obj("userInfo", "user_info")
+    val contact = text("contact_info_mask")
     return base.copy(
         avatarUrl = base.avatarUrl ?: user?.text("avatar"),
         footerImageUrls = text("foot_pic").imageUrls(),
         activityCount = int("response_num") ?: base.activityCount,
         updatedAt = instant("updated_at") ?: base.updatedAt,
-        beginner = base.beginner?.copy(recruiterContactInfo = text("contact_info_mask")),
-        other = base.other?.copy(responseCount = int("response_num")),
+        beginner = base.beginner?.copy(recruiterContactInfo = contact),
+        guild = base.guild?.copy(recruiterContactInfo = contact),
+        other = base.other?.copy(responseCount = int("response_num"), recruiterContactInfo = contact),
     )
 }
 
@@ -863,7 +1356,11 @@ private fun JsonObject.rolePlayTypes(): List<RolePlayRecruitmentType> = array("r
     }
 }
 
-private fun JsonObject.targetLocation(): String? = location(text("target_area_name"), text("target_group_name"))
+private fun JsonObject.targetLocation(): String? {
+    val area = text("target_area_name")?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    val group = text("target_group_name")?.trim()?.takeIf(String::isNotEmpty)
+    return if (group != null) "$area · $group" else "$area 全部服务器"
+}
 private fun location(area: String?, group: String?): String? = listOfNotNull(area, group).filter(String::isNotBlank)
     .joinToString(" · ").takeIf(String::isNotBlank)
 
@@ -931,25 +1428,6 @@ private fun String.htmlImageUrls(): List<String> = HtmlImageRegex.findAll(this)
 private fun String.plainText(): String = replace(Regex("<[^>]+>"), " ")
     .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
     .replace(Regex("\\s+"), " ").trim()
-private fun String.encoded() = URLEncoder.encode(this, StandardCharsets.UTF_8.name())
-
-private fun JsonObject.isAuthenticationFailure(): Boolean {
-    val code = int("code")
-    if (RisingStonesResponsePolicy.accepts(code) || code == 10105) return false
-    if (code in setOf(401, 403, 10003, 10004, 10005, 10403)) return true
-    val message = text("msg", "message").orEmpty().lowercase()
-    return listOf("未登录", "登录失效", "登录过期", "token失效", "unauthorized", "session expired")
-        .any(message::contains)
-}
-private fun Throwable.isHttpAuthenticationFailure(): Boolean = causeChain().any {
-    it is RisingStonesHttpException.ServerResponse && it.statusCode in setOf(401, 403)
-}
-private fun Throwable.isHttpIdentityConflict(): Boolean = causeChain().any { cause ->
-    cause is RisingStonesHttpException.ServerResponse && runCatching {
-        Json.parseToJsonElement(cause.responseBody.decodeToString()).jsonObject.int("code") == 10105
-    }.getOrDefault(false)
-}
-private fun Throwable.causeChain(): Sequence<Throwable> = generateSequence(this) { it.cause }
 
 private val HtmlImageRegex = Regex(
     """<img[^>]+src=[\"']([^\"']+)[\"']""",
@@ -958,8 +1436,14 @@ private val HtmlImageRegex = Regex(
 private const val DefaultOtherRecruitmentCover =
     "https://static.web.sdo.com/jijiamobile/pic/ff14/ffstones/default_recruit_cover.jpg"
 
-private fun JsonObject.communityAuthorUuid(): String? =
-    (this["uuid"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+private fun JsonObject.communityAuthorUuid(): String? {
+    val direct = (this["uuid"] as? JsonPrimitive)?.takeIf { it.isString }
+        ?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+    if (direct != null) return direct
+    val userInfo = obj("userInfo", "user_info") ?: return null
+    return (userInfo["uuid"] as? JsonPrimitive)?.takeIf { it.isString }
+        ?.contentOrNull?.trim()?.takeIf(String::isNotEmpty)
+}
 
 private fun <K> authorIndex(rows: List<JsonElement>, validIds: List<K>, id: (JsonObject) -> K?): Map<K, String> {
     val valid = validIds.toSet()

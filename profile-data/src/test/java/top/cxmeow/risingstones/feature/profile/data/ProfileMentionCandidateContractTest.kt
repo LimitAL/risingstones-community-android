@@ -26,7 +26,7 @@ class ProfileMentionCandidateContractTest {
  }
  @Test fun followingUsesDedicated5000AndKeepsZeroUnknownAndPartialSeparate()=runTest {
   val f=Fixture();assertEquals(ProfileMentionCompleteness.Complete,f.api.fetchMentionCandidateSnapshot().completeness)
-  val r=f.requests.single();assertEquals("page=1&limit=5000",URI(r.url).rawQuery);assertNull(r.body)
+  val r=f.requests.single();assertTrue(URI(r.url).rawQuery.startsWith("page=1&limit=5000&tempsuid="));assertNull(r.body)
   for(count in listOf("null","-1","true","\"bad\"")){
    f.body="""{"code":10000,"data":{"count":$count,"rows":[]}}"""
    val s=f.api.fetchMentionCandidateSnapshot();assertNull(s.sourceCount);assertEquals(ProfileMentionCompleteness.Unknown,s.completeness)

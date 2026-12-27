@@ -60,9 +60,9 @@ class OfficialForumBrowsingTest {
         val service: OfficialForumTextSearchService = service(transport)
         val expectedTypes = listOf(
             OfficialForumContentKind.Post to OfficialForumSearchField.Title to "1",
-            OfficialForumContentKind.Post to OfficialForumSearchField.Body to "2",
-            OfficialForumContentKind.Guide to OfficialForumSearchField.Title to "3",
-            OfficialForumContentKind.Guide to OfficialForumSearchField.Body to "4",
+            OfficialForumContentKind.Post to OfficialForumSearchField.Body to "1",
+            OfficialForumContentKind.Guide to OfficialForumSearchField.Title to "2",
+            OfficialForumContentKind.Guide to OfficialForumSearchField.Body to "2",
         )
 
         expectedTypes.forEach { (mode, expectedType) ->
@@ -97,7 +97,7 @@ class OfficialForumBrowsingTest {
             OfficialForumSearchQuery(OfficialForumContentKind.Guide, "guide"),
         )
 
-        assertEquals("3", transport.requests.single().url.toHttpUrl().queryParameter("type"))
+        assertEquals("2", transport.requests.single().url.toHttpUrl().queryParameter("type"))
     }
 
     @Test

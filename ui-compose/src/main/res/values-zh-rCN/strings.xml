@@ -35,4 +35,9 @@
     <string name="rising_stones_capability_guild_read">我的部队与相册</string>
     <string name="rising_stones_capability_guild_write">部队互动</string>
     <string name="rising_stones_capability_guild_image_upload">部队图片上传</string>
+    <string name="rising_stones_capability_settings">账号设置</string>
+    <string name="rising_stones_capability_safety">安全与屏蔽</string>
+    <string name="rising_stones_capability_glamour_write">投影台互动</string>
+    <string name="rising_stones_capability_avatar_image_upload">头像图片上传</string>
+    <string name="rising_stones_capability_recruitment_image_upload">招募图片上传</string>
 </resources>

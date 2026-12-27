@@ -14,7 +14,29 @@ enum class DutyTeamComposition(val wireValue: String) {
             Alliance -> listOf("A", "B", "C").flatMap { group -> full.map { "$group.$it" } }; Other -> emptyList() }
     }
 }
-enum class DutyPublishVisibility { Everyone, MutualFollowers, OnlyMe }
+enum class DutyRecruitmentDueDays(val wireValue: Int) {
+    Three(3),
+    Seven(7),
+    Fifteen(15),
+    ;
+
+    companion object {
+        fun fromWireValue(value: Int): DutyRecruitmentDueDays? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
+
+enum class DutyPublishVisibility(val wireValue: String) {
+    Everyone("1"),
+    MutualFollowers("2"),
+    OnlyMe("3"),
+    ;
+
+    companion object {
+        fun fromWireValue(value: String): DutyPublishVisibility? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
 enum class DutyPublishField(val limit: Int = 0, val required: Boolean = false) {
     DutyType, DutyName(15, true), Area, Composition, Labels, Progress(15, true), Strategy(15, true), Schedule(15, true),
     Occupied, Needed, TeamDetail(170), Requirements(170), StrategyDescription(170), Contact(30, true), DueDays, Sharing;
@@ -43,6 +65,7 @@ data class DutyRecruitmentPublishForm(
     val sharesToDynamics: Boolean = false, val visibility: DutyPublishVisibility = DutyPublishVisibility.Everyone,
 ) {
     val isOther get() = dutyType == "其他"
+    val dueDaysEnum: DutyRecruitmentDueDays? get() = DutyRecruitmentDueDays.fromWireValue(dueDays)
     val resolvedDutyName get() = (if (isOther) customDutyName else dutyName).trim()
     fun text(field: DutyPublishField): String = texts[field].orEmpty()
     val hasContent get() = listOf(dutyName, customDutyName).any { it.isNotBlank() } || texts.values.any { it.isNotBlank() } ||
@@ -83,6 +106,64 @@ data class DutyRecruitmentPublishForm(
         else if (customLabels.any { it.length > 5 }) put(DutyPublishField.Labels, DutyPublishIssue.TooLong)
         for (field in listOf(DutyPublishField.Progress, DutyPublishField.Strategy, DutyPublishField.Schedule, DutyPublishField.TeamDetail, DutyPublishField.Requirements, DutyPublishField.StrategyDescription, DutyPublishField.Contact)) check(field, text(field))
         if (dueDays !in listOf(3, 7, 15)) put(DutyPublishField.DueDays, DutyPublishIssue.Required)
+    }
+    /** Matches iOS validation without rejecting IDs absent from a partial/stale local catalog. */
+    fun issuesWithoutCatalogMembership(types: List<DutyTypeOption> = emptyList()): Map<DutyPublishField, DutyPublishIssue> = buildMap {
+        fun check(field: DutyPublishField, value: String) {
+            if (field.required && value.isBlank()) put(field, DutyPublishIssue.Required)
+            else if (value.length > field.limit) put(field, DutyPublishIssue.TooLong)
+        }
+        val resolvedType = dutyType.trim()
+        if (resolvedType.isEmpty() || (!isOther && types.isNotEmpty() && types.none { it.name == resolvedType })) {
+            put(DutyPublishField.DutyType, DutyPublishIssue.Required)
+        }
+        if (isOther) check(DutyPublishField.DutyName, customDutyName)
+        else if (dutyName.isBlank()) put(DutyPublishField.DutyName, DutyPublishIssue.Required)
+        if (targetAreaId == null || targetAreaId == 0) put(DutyPublishField.Area, DutyPublishIssue.Required)
+        val resolvedComposition = if (isOther) customComposition
+        else types.firstOrNull { it.name == resolvedType }?.composition
+            ?: DutyTeamComposition.entries.firstOrNull { it.wireValue == dutyRecruitmentTeamCompositionForType(resolvedType) }
+        if (resolvedComposition == null) put(DutyPublishField.Composition, DutyPublishIssue.Required)
+        if (neededJobIds.isEmpty()) put(DutyPublishField.Needed, DutyPublishIssue.Required)
+        else if (neededJobIds.size > 10) put(DutyPublishField.Needed, DutyPublishIssue.TooMany)
+        if (labelIds.isEmpty()) put(DutyPublishField.Labels, DutyPublishIssue.Required)
+        else if (labelIds.size + customLabels.size > 3) put(DutyPublishField.Labels, DutyPublishIssue.TooMany)
+        else if (customLabels.any { it.length > 5 }) put(DutyPublishField.Labels, DutyPublishIssue.TooLong)
+        for (field in listOf(DutyPublishField.Progress, DutyPublishField.Strategy, DutyPublishField.Schedule, DutyPublishField.TeamDetail, DutyPublishField.Requirements, DutyPublishField.StrategyDescription, DutyPublishField.Contact)) check(field, text(field))
+        if (dueDays !in listOf(3, 7, 15)) put(DutyPublishField.DueDays, DutyPublishIssue.Required)
+    }
+    fun createDraftWithoutCatalogMembership(
+        types: List<DutyTypeOption> = emptyList(),
+        compositionOverride: DutyTeamComposition? = null,
+        listed: Boolean,
+    ): DutyRecruitmentCreateDraft? {
+        if (issuesWithoutCatalogMembership(types).isNotEmpty()) return null
+        val composition = compositionOverride
+            ?: if (isOther) customComposition
+            else types.firstOrNull { it.name == dutyType.trim() }?.composition
+                ?: DutyTeamComposition.entries.firstOrNull { it.wireValue == dutyRecruitmentTeamCompositionForType(dutyType) }
+            ?: return null
+        return DutyRecruitmentCreateDraft(copy(dutyType = dutyType.trim(), dutyName = if (isOther) "" else resolvedDutyName,
+            customDutyName = if (isOther) resolvedDutyName else "", occupiedJobs = occupiedJobs.filterKeys { it in composition.slots },
+            texts = texts.mapValues { it.value.trim() }, customLabels = customLabels.map { it.trim() }.filter { it.isNotEmpty() }), listed)
+    }
+    fun changedFields(from: DutyRecruitmentPublishForm): Set<DutyPublishField> = buildSet {
+        if (dutyType != from.dutyType) add(DutyPublishField.DutyType)
+        if (dutyName != from.dutyName || customDutyName != from.customDutyName) add(DutyPublishField.DutyName)
+        if (targetAreaId != from.targetAreaId) add(DutyPublishField.Area)
+        if (customComposition != from.customComposition || dutyType != from.dutyType) add(DutyPublishField.Composition)
+        if (occupiedJobs != from.occupiedJobs) add(DutyPublishField.Occupied)
+        if (neededJobIds != from.neededJobIds) add(DutyPublishField.Needed)
+        if (labelIds != from.labelIds || customLabels != from.customLabels) add(DutyPublishField.Labels)
+        if (text(DutyPublishField.Progress) != from.text(DutyPublishField.Progress)) add(DutyPublishField.Progress)
+        if (text(DutyPublishField.Strategy) != from.text(DutyPublishField.Strategy)) add(DutyPublishField.Strategy)
+        if (text(DutyPublishField.Schedule) != from.text(DutyPublishField.Schedule)) add(DutyPublishField.Schedule)
+        if (text(DutyPublishField.TeamDetail) != from.text(DutyPublishField.TeamDetail)) add(DutyPublishField.TeamDetail)
+        if (text(DutyPublishField.Requirements) != from.text(DutyPublishField.Requirements)) add(DutyPublishField.Requirements)
+        if (text(DutyPublishField.StrategyDescription) != from.text(DutyPublishField.StrategyDescription)) add(DutyPublishField.StrategyDescription)
+        if (text(DutyPublishField.Contact) != from.text(DutyPublishField.Contact)) add(DutyPublishField.Contact)
+        if (dueDays != from.dueDays) add(DutyPublishField.DueDays)
+        if (sharesToDynamics != from.sharesToDynamics || visibility != from.visibility) add(DutyPublishField.Sharing)
     }
     fun createDraft(catalog: DutyRecruitmentFilterCatalog, listed: Boolean): DutyRecruitmentCreateDraft? {
         if (issues(catalog).isNotEmpty()) return null

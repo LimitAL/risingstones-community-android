@@ -9,8 +9,8 @@ import top.cxmeow.risingstones.core.auth.*
 import top.cxmeow.risingstones.feature.recruitment.domain.*
 import top.cxmeow.risingstones.network.*
 
-/** 仅纯文字副本招募创建。表单与独立 tempsuid 对齐 iOS；严格成功码与有效 ID，失败不刷新凭据或重放 POST。
- * 不提供媒体、分享动态或管理操作。不可确认响应保留未知结果，由宿主处理恢复。 */
+/** 副本招募创建。表单与独立 tempsuid 对齐 iOS；严格成功码与有效 ID，失败不刷新凭据或重放 POST。
+ * 支持同步到动态（is_share / scope）；不可确认响应保留未知结果，由宿主处理恢复。 */
 class DutyRecruitmentCreateApiPublisher(
     private val client:RisingStonesPublicApiClient,
     private val sessions:RisingStonesSessionProvider,
@@ -19,7 +19,6 @@ class DutyRecruitmentCreateApiPublisher(
     private val temporarySessionId:()->String={UUID.randomUUID().toString()},
 ):DutyRecruitmentPublisher {
     override suspend fun create(draft:DutyRecruitmentCreateDraft):DutyRecruitmentCreateResult {
-        require(!draft.form.sharesToDynamics) { "Sharing is outside this publisher" }
         require(draft.form.issues(catalog).isEmpty()) { "Invalid recruitment form" }
         currentCoroutineContext().ensureActive()
         val scope=(sessions as? RisingStonesCapabilityScopeProvider)?.captureCapabilityScope(setOf(RisingStonesCapability.RecruitmentWrite))
@@ -52,7 +51,7 @@ class DutyRecruitmentCreateApiPublisher(
                 } else for(slot in listOf("T","H","MT","ST","H1","H2","D1","D2","D3","D4"))
                     fields+=slot to (if(slot in composition.slots)f.occupiedJobs[slot] ?: "0" else "0")
                 fields+=listOf("due_day" to f.dueDays.toString(),"status" to if(draft.listsImmediately)"1" else "0",
-                    "is_share" to "0","scope" to when(f.visibility){DutyPublishVisibility.Everyone->"1";DutyPublishVisibility.MutualFollowers->"2";DutyPublishVisibility.OnlyMe->"3"},"tempsuid" to temporarySessionId())
+                    "is_share" to if(f.sharesToDynamics)"1" else "0","scope" to f.visibility.wireValue,"tempsuid" to temporarySessionId())
 
                 val response=client.execute(RisingStonesApiRequest(context.path,RisingStonesHttpMethod.Post,
                     query=listOf(RisingStonesApiQueryItem("tempsuid",queryTemporaryId)),headers=headers,

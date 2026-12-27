@@ -45,7 +45,7 @@ class NativeExplorationApiTest {
         transport.data["dataOpenStatus"] = """{"mkd":"2"}"""
         assertTrue(service(transport).fetchExplorationOverview(ExplorationBoard.OccultCrescent, native).available)
     }
-    @Test fun everyNativeDeepDungeonTypeUsesAllSevenReviewedEndpointsWithoutUnverifiedFlags() = runBlocking {
+    @Test fun everyNativeDeepDungeonTypeChecksPageAAndUsesReviewedTypedAndQuantumParams() = runBlocking {
         for (type in DeepDungeonType.entries) {
             val transport = NativeTransport().apply {
                 data["getDDTerr1"] = """{"rows":[{"clearTimes":"9","armor_level":"5","enchantedLevel":"7","character_id":"private-fixture"}]}"""
@@ -54,11 +54,29 @@ class NativeExplorationApiTest {
             assertTrue(overview.available)
             assertEquals(listOf("9", "5", "7"), overview.metrics.map { it.value })
             assertEquals(listOf(ExplorationFieldKind.Clears, ExplorationFieldKind.ArmorLevel, ExplorationFieldKind.EnchantedLevel), overview.metrics.map { it.kind })
-            assertEquals(setOf("getDDTerr1", "getDDGaoNan2", "getDDItem3", "getDDHistory4", "getDDAchieve5", "getDDDeadPoint6", "getDDFirstTeam7"), transport.urls.map { it.pathSegments.last() }.toSet())
-            assertTrue(transport.urls.all { it.queryParameter("dd_type") == type.wireValue && it.queryParameter("tempsuid") == "fixture-session-id" })
-            assertTrue(transport.urls.all { it.queryParameter("territory_type") == null && it.queryParameter("catalog_type") == null })
+            assertEquals("dataOpenStatus", transport.urls.first().pathSegments.last())
+            val sectionUrls = transport.urls.drop(1)
+            assertEquals(setOf("getDDTerr1", "getDDGaoNan2", "getDDItem3", "getDDHistory4", "getDDAchieve5", "getDDDeadPoint6", "getDDFirstTeam7"), sectionUrls.map { it.pathSegments.last() }.toSet())
+            val typedUrls = sectionUrls.filter { it.pathSegments.last() in setOf("getDDTerr1", "getDDItem3", "getDDHistory4", "getDDAchieve5", "getDDDeadPoint6") }
+            val quantumUrls = sectionUrls.filter { it.pathSegments.last() in setOf("getDDGaoNan2", "getDDFirstTeam7") }
+            assertEquals(6, typedUrls.size)
+            assertEquals(2, quantumUrls.size)
+            assertTrue(typedUrls.all { it.queryParameter("dd_type") == type.wireValue && it.queryParameter("territory_type") == null })
+            assertTrue(quantumUrls.all { it.queryParameter("territory_type") == "1311" && it.queryParameter("dd_type") == null })
+            val historyUrls = sectionUrls.filter { it.pathSegments.last() == "getDDHistory4" }
+            assertEquals(setOf("item", "treasure"), historyUrls.mapNotNull { it.queryParameter("catalog_type") }.toSet())
+            assertTrue(transport.urls.all { it.queryParameter("tempsuid") == "fixture-session-id" })
             assertFalse(overview.toString().contains("private-fixture"))
         }
+    }
+    @Test fun nativeDeepDungeonClosedPageASkipsChildEndpointsAndNonZeroPageAIsOpen() = runBlocking {
+        val transport = NativeTransport().apply { data["dataOpenStatus"] = """{"page_a":"0"}""" }
+        assertFalse(service(transport).fetchExplorationOverview(ExplorationBoard.DeepDungeon, native).available)
+        assertEquals(1, transport.requests.size)
+        transport.requests.clear()
+        transport.data["dataOpenStatus"] = """{"page_a":"2"}"""
+        assertTrue(service(transport).fetchExplorationOverview(ExplorationBoard.DeepDungeon, native).available)
+        assertTrue(transport.requests.size > 1)
     }
     @Test fun nativeEmptyNullAndPartialFailureRemainDistinct() = runBlocking {
         val transport = NativeTransport().apply {
@@ -72,22 +90,25 @@ class NativeExplorationApiTest {
         assertEquals(ExplorationFailure.Business, overview.sections.first { it.kind == SpecialBattle }.failure)
         assertEquals(1, overview.sections.first { it.kind == AcquiredItems }.records.size)
     }
-    @Test fun historyUsesRareFilterForOccultAndUnfilteredTypedNativeDeepRead() = runBlocking {
+    @Test fun historyUsesRareFilterForOccultAndItemOrTreasureForNativeDeepRead() = runBlocking {
         val transport = NativeTransport()
         val service = service(transport)
         service.fetchExplorationHistory(ExplorationBoard.OccultCrescent, TreasureHistory, native)
         service.fetchExplorationHistory(ExplorationBoard.DeepDungeon, ItemHistory, native.copy(deepDungeonType = DeepDungeonType.DD2))
-        assertEquals("稀有道具", transport.urls.first().queryParameter("catalog_type"))
-        assertEquals("dd2", transport.urls.last().queryParameter("dd_type"))
-        assertNull(transport.urls.last().queryParameter("catalog_type"))
+        service.fetchExplorationHistory(ExplorationBoard.DeepDungeon, TreasureHistory, native.copy(deepDungeonType = DeepDungeonType.DD3))
+        assertEquals("稀有道具", transport.urls[0].queryParameter("catalog_type"))
+        assertEquals("dd2", transport.urls[1].queryParameter("dd_type"))
+        assertEquals("item", transport.urls[1].queryParameter("catalog_type"))
+        assertEquals("dd3", transport.urls[2].queryParameter("dd_type"))
+        assertEquals("treasure", transport.urls[2].queryParameter("catalog_type"))
     }
-    @Test fun defaultStrategyRemainsWebWithFixedTypeTerritoryAndStatusFlag() = runBlocking {
+    @Test fun defaultStrategyRemainsWebWithFixedTypeTerritoryTempsuidAndStatusFlag() = runBlocking {
         val transport = NativeTransport()
         service(transport).fetchExplorationOverview(ExplorationBoard.DeepDungeon)
         assertEquals("dataOpenStatus", transport.urls.first().pathSegments.last())
         val special = transport.urls.filter { it.pathSegments.last() in listOf("getDDGaoNan2", "getDDFirstTeam7") }
         assertTrue(special.all { it.queryParameter("territory_type") == "1311" && it.queryParameter("dd_type") == null })
-        assertTrue(transport.urls.all { it.queryParameter("tempsuid") == null })
+        assertTrue(transport.urls.all { it.queryParameter("tempsuid") == "fixture-session-id" })
     }
     @Test fun nativeCapabilityGateAndBoundedRefreshAndCancellationAreRetained() = runBlocking {
         val transport = NativeTransport()

@@ -1,9 +1,13 @@
 package top.cxmeow.risingstones.feature.account.data
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
@@ -27,18 +31,27 @@ import top.cxmeow.risingstones.feature.account.domain.RisingStonesAccountActionV
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesAccountDashboard
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesAccountException
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesAccountService
+import top.cxmeow.risingstones.feature.account.domain.RisingStonesArea
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesCharacter
+import top.cxmeow.risingstones.feature.account.domain.RisingStonesCharacterBindInfo
+import top.cxmeow.risingstones.feature.account.domain.RisingStonesCharacterBindingService
+import top.cxmeow.risingstones.feature.account.domain.RisingStonesCharacterCandidate
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesDailySignInResult
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesReward
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesRewardStatus
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesSignInLog
+import top.cxmeow.risingstones.feature.account.domain.RisingStonesSignInStreak
 import top.cxmeow.risingstones.feature.account.domain.RisingStonesSignInSummary
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesFormEncoding
 import top.cxmeow.risingstones.network.RisingStonesHttpException
 import top.cxmeow.risingstones.network.RisingStonesHttpMethod
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.RisingStonesTempSuid
 
 class RisingStonesAccountApiService(
     private val client: RisingStonesPublicApiClient,
@@ -47,25 +60,37 @@ class RisingStonesAccountApiService(
     private val signInMonth: () -> String = {
         YearMonth.now(ZoneId.of("Asia/Shanghai")).toString()
     },
-) : RisingStonesAccountService, RisingStonesAccountActionVerificationService {
+) : RisingStonesAccountService,
+    RisingStonesAccountActionVerificationService,
+    RisingStonesCharacterBindingService {
+    private var clock: () -> Instant = { Instant.now() }
+
+    internal constructor(
+        client: RisingStonesPublicApiClient,
+        sessionProvider: RisingStonesSessionProvider,
+        json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
+        signInMonth: () -> String = {
+            YearMonth.now(ZoneId.of("Asia/Shanghai")).toString()
+        },
+        now: () -> Instant,
+    ) : this(client, sessionProvider, json, signInMonth) {
+        this.clock = now
+    }
+
     override val canVerifyDailySignIn: Boolean
         get() = (sessionProvider as? RisingStonesExplicitCapabilityProvider)
             ?.canAttemptCapability(RisingStonesCapability.DailySignIn) == true
 
     override suspend fun fetchSignInSummary(): RisingStonesSignInSummary {
+        val requestedMonthText = signInMonth()
+        val requestedMonth = parseYearMonth(requestedMonthText)
         val logData = perform(
             path = "api/home/sign/mySignLog",
             capability = RisingStonesCapability.AccountRead,
-            query = listOf(q("month", signInMonth())),
+            query = listOf(q("month", requestedMonthText)),
         ).objectValue("data")
-        val logs = logData?.get("rows").dictionaryRows().map { row ->
-            RisingStonesSignInLog(
-                id = row.stringValue("id") ?: UUID.randomUUID().toString(),
-                signTime = row.stringValue("sign_time", "signTime") ?: "-",
-                platform = row.intValue("platform"),
-                location = row.stringValue("ip_location", "ipLocation"),
-            )
-        }
+        val logs = parseSignInLogs(logData)
+        val streak = computeSignInStreak(requestedMonth, logs)
         val rewards = runCatching {
             perform(
                 path = "api/home/sign/signRewardList",
@@ -113,7 +138,59 @@ class RisingStonesAccountApiService(
             signInCount = logData?.intValue("count"),
             signInLogs = logs,
             rewards = rewards,
+            signInStreak = streak,
         )
+    }
+
+    private fun parseSignInLogs(logData: JsonObject?): List<RisingStonesSignInLog> =
+        logData?.get("rows").dictionaryRows().map { row ->
+            val signTime = row.stringValue("sign_time", "signTime") ?: "-"
+            RisingStonesSignInLog(
+                id = row.stringValue("id") ?: UUID.randomUUID().toString(),
+                signTime = signTime,
+                platform = row.intValue("platform"),
+                location = row.stringValue("ip_location", "ipLocation"),
+                signDate = parseAccountDate(signTime),
+            )
+        }
+
+    private suspend fun computeSignInStreak(
+        month: YearMonth,
+        currentMonthLogs: List<RisingStonesSignInLog>,
+    ): RisingStonesSignInStreak {
+        val nowInstant = clock()
+        val monthStart = month.atDay(1).atStartOfDay(RisingStonesSignInStreak.ShanghaiZone).toInstant()
+        val signDates = currentMonthLogs.mapNotNull { it.signDate }
+        var streak = RisingStonesSignInStreak.from(
+            signDates = signDates,
+            earliestFetchedDay = monthStart,
+            now = nowInstant,
+        )
+        if (streak.isOpenEnded) {
+            val previousMonth = month.minusMonths(1)
+            val previousLogData = try {
+                perform(
+                    path = "api/home/sign/mySignLog",
+                    capability = RisingStonesCapability.AccountRead,
+                    query = listOf(q("month", previousMonth.toString())),
+                ).objectValue("data")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (previousLogData != null) {
+                val previousDates = parseSignInLogs(previousLogData).mapNotNull { it.signDate }
+                val previousMonthStart =
+                    previousMonth.atDay(1).atStartOfDay(RisingStonesSignInStreak.ShanghaiZone).toInstant()
+                streak = RisingStonesSignInStreak.from(
+                    signDates = signDates + previousDates,
+                    earliestFetchedDay = previousMonthStart,
+                    now = nowInstant,
+                )
+            }
+        }
+        return streak
     }
 
     override suspend fun fetchDashboard(): RisingStonesAccountDashboard {
@@ -121,8 +198,8 @@ class RisingStonesAccountApiService(
             path = "api/home/userInfo/getUserInfo",
             capability = RisingStonesCapability.AccountRead,
         ).objectValue("data") ?: throw RisingStonesAccountException.MissingPayload
-        val characterObject = userData.objectValue("characterDetail")
-            ?: userData.objectValue("character")
+        val characterObject = userData.objectOrFirstArrayElement("characterDetail")
+            ?: userData.objectOrFirstArrayElement("character")
             ?: userData.firstNestedObject { it.risingStonesCharacter() != null }
         val summary = fetchSignInSummary()
         return RisingStonesAccountDashboard(
@@ -133,6 +210,89 @@ class RisingStonesAccountApiService(
             signInLogs = summary.signInLogs,
             rewards = summary.rewards,
             medalWall = userData.selfMedalWall(),
+            signInStreak = summary.signInStreak,
+        )
+    }
+
+    override suspend fun fetchAreas(): List<RisingStonesArea> {
+        val response = perform(
+            path = "api/home/groupAndRole/getAreaAndGroupList",
+            capability = RisingStonesCapability.AccountRead,
+            query = listOf(q(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+        )
+        val seen = linkedMapOf<String, RisingStonesArea>()
+        for (row in response["data"].dictionaryRows()) {
+            val id = row.stringValue("area_id", "AreaID", "areaId") ?: continue
+            val name = row.stringValue("area_name", "AreaName", "areaName") ?: continue
+            if (id !in seen) {
+                seen[id] = RisingStonesArea(id = id, name = name)
+            }
+        }
+        return seen.values.sortedBy { it.name }
+    }
+
+    override suspend fun fetchCharacters(areaId: String): List<RisingStonesCharacterCandidate> {
+        require(areaId.isNotBlank()) { "Area ID must not be blank" }
+        val response = perform(
+            path = "api/home/groupAndRole/getFF14Characters",
+            capability = RisingStonesCapability.AccountRead,
+            query = listOf(
+                q("AreaID", areaId),
+                q(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
+            ),
+            acceptedCodes = setOf(10001),
+        )
+        if (response.intValue("code") == 10001) return emptyList()
+        return response["data"].dictionaryRows().mapNotNull { row ->
+            val id = row.stringValue("character_id") ?: return@mapNotNull null
+            val name = row.stringValue("character_name") ?: return@mapNotNull null
+            RisingStonesCharacterCandidate(
+                id = id,
+                name = name,
+                areaName = row.stringValue("area_name") ?: "-",
+                groupName = row.stringValue("group_name") ?: "-",
+            )
+        }
+    }
+
+    override suspend fun bindCharacter(characterId: String) {
+        require(characterId.isNotBlank()) { "Character ID must not be blank" }
+        val tempSuid = RisingStonesTempSuid.newTempSuid()
+        perform(
+            path = "api/home/groupAndRole/bindCharacterInfo",
+            capability = RisingStonesCapability.AccountRead,
+            method = RisingStonesHttpMethod.Post,
+            query = listOf(q(RisingStonesTempSuid.ParameterName, tempSuid)),
+            body = formBody(
+                "character_id" to characterId,
+                "platform" to "2",
+                RisingStonesTempSuid.ParameterName to tempSuid,
+            ),
+            contentType = FormContentType,
+        )
+    }
+
+    override suspend fun fetchCharacterBindInfo(): RisingStonesCharacterBindInfo {
+        val data = perform(
+            path = "api/home/groupAndRole/getCharacterBindInfo",
+            capability = RisingStonesCapability.AccountRead,
+            query = listOf(
+                q("platform", "2"),
+                q(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid()),
+            ),
+        ).objectValue("data") ?: throw RisingStonesAccountException.MissingPayload
+        val detail = data.objectOrFirstArrayElement("characterDetail")
+            ?: data.objectOrFirstArrayElement("character")
+        return RisingStonesCharacterBindInfo(
+            characterId = data.stringValue("character_id", "characterId")
+                ?: detail?.stringValue("character_id", "characterId"),
+            uuid = data.stringValue("uuid"),
+            character = data.risingStonesCharacter() ?: detail?.risingStonesCharacter(),
+            areaId = detail?.stringValue("area_id", "areaId")
+                ?: data.stringValue("area_id", "areaId"),
+            groupId = detail?.stringValue("group_id", "groupId")
+                ?: data.stringValue("group_id", "groupId"),
+            guildId = detail?.stringValue("fc_id") ?: data.stringValue("fc_id"),
         )
     }
 
@@ -235,7 +395,11 @@ class RisingStonesAccountApiService(
             throw error
         } catch (error: Exception) {
             if (error.isHttpAuthenticationFailure() ||
-                (error is RisingStonesAccountException.Business && error.code in setOf(401, 403, 10003, 10004, 10005, 10403))
+                (error is RisingStonesAccountException.Business &&
+                    RisingStonesAuthFailureDetector.isAuthenticationFailure(
+                        code = error.code,
+                        message = error.serverMessage,
+                    ))
             ) {
                 // Revalidate only reads. A rejected write is never automatically replayed.
                 revalidateWithoutReplay()
@@ -333,8 +497,8 @@ class RisingStonesAccountApiService(
     }
 
     private companion object {
-        const val IdentityConflictCode = 10105
-        const val FormContentType = "application/x-www-form-urlencoded; charset=utf-8"
+        const val IdentityConflictCode = RisingStonesResponsePolicy.IdentityConflictCode
+        const val FormContentType = RisingStonesFormEncoding.FormUrlEncodedContentType
         val HouseRemainKeys = setOf(
             "house_remain_day",
             "remain_day",
@@ -363,12 +527,7 @@ private fun q(name: String, value: Any?) =
     RisingStonesApiQueryItem(name, value?.toString().orEmpty())
 
 private fun formBody(vararg fields: Pair<String, String>): ByteArray =
-    fields.joinToString("&") { (name, value) ->
-        "${name.formEncoded()}=${value.formEncoded()}"
-    }.encodeToByteArray()
-
-private fun String.formEncoded(): String =
-    URLEncoder.encode(this, StandardCharsets.UTF_8.name())
+    RisingStonesFormEncoding.encodeBody(*fields)
 
 private fun JsonObject.element(vararg names: String): JsonElement? =
     names.firstNotNullOfOrNull { this[it]?.takeUnless { value -> value is JsonNull } }
@@ -383,6 +542,17 @@ private fun JsonObject.intValue(vararg names: String): Int? {
 
 private fun JsonObject.objectValue(vararg names: String): JsonObject? =
     element(*names) as? JsonObject
+
+private fun JsonObject.objectOrFirstArrayElement(vararg names: String): JsonObject? {
+    for (name in names) {
+        when (val value = element(name)) {
+            is JsonArray -> (value.firstOrNull() as? JsonObject)?.let { return it }
+            is JsonObject -> return value
+            else -> Unit
+        }
+    }
+    return null
+}
 
 private fun JsonElement?.dictionaryRows(): List<JsonObject> = when (this) {
     is JsonArray -> flatMap { it.dictionaryRows() }
@@ -448,32 +618,45 @@ private fun defaultRewardDescription(id: Int): String = when (id) {
     else -> "Reward $id"
 }
 
-private fun JsonObject.isAuthenticationFailure(): Boolean {
-    val code = intValue("code")
-    if (RisingStonesResponsePolicy.accepts(code) || code == 10105) return false
-    if (code in setOf(401, 403, 10003, 10004, 10005, 10403)) return true
-    val message = stringValue("msg", "message").orEmpty().lowercase()
-    return listOf(
-        "未登录",
-        "登录失效",
-        "登录过期",
-        "token失效",
-        "unauthorized",
-        "session expired",
-    ).any(message::contains)
-}
+private fun JsonObject.isAuthenticationFailure(): Boolean =
+    RisingStonesAuthFailureDetector.isAuthenticationFailure(
+        code = intValue("code"),
+        message = stringValue("msg", "message"),
+    )
 
 private fun Throwable.isHttpAuthenticationFailure(): Boolean = causeChain().any {
-    it is RisingStonesHttpException.ServerResponse && it.statusCode in setOf(401, 403)
+    it is RisingStonesHttpException.ServerResponse &&
+        RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(it.statusCode)
 }
 
-private fun Throwable.isHttpIdentityConflict(): Boolean = causeChain().any { cause ->
-    cause is RisingStonesHttpException.ServerResponse && runCatching {
-        Json.parseToJsonElement(cause.responseBody.decodeToString())
-            .jsonObject
-            .intValue("code") == 10105
-    }.getOrDefault(false)
-}
+private fun Throwable.isHttpIdentityConflict(): Boolean =
+    RisingStonesIdentityConflictDetector.isIdentityConflict(this, json = Json { ignoreUnknownKeys = true })
 
 private fun Throwable.causeChain(): Sequence<Throwable> =
     generateSequence(this) { it.cause }
+
+private val AccountDateTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT)
+
+private fun parseYearMonth(raw: String): YearMonth =
+    try {
+        YearMonth.parse(raw.trim())
+    } catch (_: DateTimeParseException) {
+        YearMonth.now(RisingStonesSignInStreak.ShanghaiZone)
+    }
+
+private fun parseAccountDate(value: String?): Instant? {
+    val trimmed = value?.trim()?.takeIf { it.isNotEmpty() && it != "-" } ?: return null
+    val parsers = listOf<() -> Instant>(
+        { Instant.parse(trimmed) },
+        { OffsetDateTime.parse(trimmed).toInstant() },
+        { LocalDateTime.parse(trimmed, AccountDateTimeFormatter).atZone(RisingStonesSignInStreak.ShanghaiZone).toInstant() },
+    )
+    for (parse in parsers) {
+        try {
+            return parse()
+        } catch (_: DateTimeParseException) {
+        }
+    }
+    return null
+}

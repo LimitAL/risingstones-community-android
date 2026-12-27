@@ -11,8 +11,8 @@ class ForumCommentImageReaderTest {
         val input = CountingImageStream(100L * 1024 * 1024)
         val failure = assertThrows(ForumImageReadException::class.java) { readForumImageBytes(input) }
         assertEquals(ForumImageReadFailure.TooLarge, failure.failure)
-        assertTrue(input.bytesRead > 21L * 1024 * 1024)
-        assertTrue("Only a bounded read beyond 21 MiB is allowed", input.bytesRead <= 21L * 1024 * 1024 + 8192)
+        assertTrue(input.bytesRead > 20L * 1024 * 1024)
+        assertTrue("Only a bounded read beyond 20 MiB is allowed", input.bytesRead <= 20L * 1024 * 1024 + 8192)
         assertTrue(input.bytesRead < input.length)
     }
 

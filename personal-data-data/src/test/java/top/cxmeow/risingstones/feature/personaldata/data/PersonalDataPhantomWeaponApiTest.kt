@@ -36,7 +36,8 @@ class PersonalDataPhantomWeaponApiTest {
         assertEquals(phantomEndpoints, transport.requests.map { it.url.toHttpUrl().pathSegments.last() }.toSet())
         assertEquals(8, transport.requests.size)
         assertTrue(transport.requests.all { it.method == RisingStonesHttpMethod.Get && it.body == null &&
-            it.url.toHttpUrl().queryParameterNames.isEmpty() &&
+            it.url.toHttpUrl().queryParameterNames == setOf("tempsuid") &&
+            !it.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank() &&
             it.url.toHttpUrl().encodedPath.startsWith("/api/home/dataCenter/") &&
             it.headers["User-Agent"] == "Fixture browser UA" })
         assertTrue(session.contexts.all { it.capability == RisingStonesCapability.PersonalData &&
@@ -44,14 +45,17 @@ class PersonalDataPhantomWeaponApiTest {
         assertEquals(8, session.contexts.size)
     }
 
-    @Test fun accepted10002ReadsKeepValidPayloadDespiteAnAuthenticationMessage() = runTest {
+    @Test fun strictSuccessRejects10002WithoutRefreshingEvenWithAuthMessage() = runTest {
         val transport = PhantomTransport().apply {
             code = 10002; message = "未登录"
             payloads["getMKDItemGet4"] = """[{"catalog_type":"消幻晶","get_num":"100"}]"""
         }
         val session = PhantomSession()
-        assertEquals(100L, service(transport, session).fetchPhantomWeaponExploration().items!!.records.single().quantity)
-        assertEquals(8, transport.requests.size); assertEquals(0, session.refreshes)
+        try {
+            service(transport, session).fetchPhantomWeaponExploration()
+            fail("10002 must be rejected")
+        } catch (_: ExplorationException.Business) { }
+        assertEquals(1, transport.requests.size); assertEquals(0, session.refreshes)
     }
 
     @Test fun closedOverviewHasNullWeaponInputsAndDoesNotReadChildren() = runTest {
@@ -119,13 +123,16 @@ class PersonalDataPhantomWeaponApiTest {
         assertTrue(result.items!!.records.isEmpty())
     }
 
-    @Test fun acceptedCodesStillRequireTheAvailabilityFlag() = runTest {
-        for (payload in listOf(null, "null", "[]", "{}", "{\"mkd\":\"bad\"}")) {
-            val transport = PhantomTransport().apply { code = 10002; payloads["dataOpenStatus"] = payload }
+    @Test fun accepted10000StillRequiresTheAvailabilityFlag() = runTest {
+        for (payload in listOf(null, "null", "[]", "{}")) {
+            val transport = PhantomTransport().apply { code = 10000; payloads["dataOpenStatus"] = payload }
             val session = PhantomSession()
             assertInvalid { service(transport, session).fetchPhantomWeaponExploration() }
             assertEquals(1, transport.requests.size); assertEquals(0, session.refreshes)
         }
+        // Non-zero non-empty status string is treated as available per iOS dataOpenStatus truthiness.
+        val open = PhantomTransport().apply { code = 10000; payloads["dataOpenStatus"] = """{"mkd":"2"}""" }
+        assertTrue(service(open, PhantomSession()).fetchPhantomWeaponExploration().overview.available)
     }
 
     @Test fun itemCountsAreExactNonnegativeLongWithoutRoundingOrTruncation() = runTest {
@@ -270,7 +277,10 @@ class PersonalDataPhantomWeaponApiTest {
     }
 
     @Test fun authenticationFailureInAChildCannotBecomeAnOrdinarySectionFailure() = runTest {
-        val transport = PhantomTransport().apply { codes["getMKDItemGet4"] = 10001 }
+        val transport = PhantomTransport().apply {
+            codes["getMKDItemGet4"] = 10403
+            message = "请先登录"
+        }
         val session = PhantomSession()
         assertAuthentication { service(transport, session).fetchPhantomWeaponExploration() }
         assertEquals(1, session.refreshes)
@@ -299,7 +309,7 @@ class PersonalDataPhantomWeaponApiTest {
 
     @Test fun revocationDuringRecoveryDoesNotReplayTheRead() = runTest {
         val session = PhantomSession().apply { refreshHook = { enabled = false } }
-        val transport = PhantomTransport().apply { codes["dataOpenStatus"] = 10001 }
+        val transport = PhantomTransport().apply { codes["dataOpenStatus"] = 10403; message = "请先登录" }
         assertUnavailable { service(transport, session).fetchPhantomWeaponExploration() }
         assertEquals(1, session.refreshes); assertEquals(1, transport.requests.size)
     }
@@ -310,7 +320,7 @@ class PersonalDataPhantomWeaponApiTest {
                 if (duringRefresh) refreshHook = { throw CancellationException("fixture") }
                 else authorizerHook = { throw CancellationException("fixture") }
             }
-            val transport = PhantomTransport().apply { codes["dataOpenStatus"] = 10001 }
+            val transport = PhantomTransport().apply { codes["dataOpenStatus"] = 10403; message = "请先登录" }
             try { service(transport, session).fetchPhantomWeaponExploration(); fail("Expected cancellation") }
             catch (_: CancellationException) { }
             assertEquals(if (duringRefresh) 1 else 0, transport.requests.size)

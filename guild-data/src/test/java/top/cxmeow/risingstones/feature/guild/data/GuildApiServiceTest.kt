@@ -21,6 +21,7 @@ import top.cxmeow.risingstones.feature.guild.domain.GuildException
 import top.cxmeow.risingstones.feature.guild.domain.GuildHousingVisibility
 import top.cxmeow.risingstones.feature.guild.domain.GuildId
 import top.cxmeow.risingstones.feature.guild.domain.GuildMemberRegistration
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoSubCommentOrder
 import top.cxmeow.risingstones.feature.guild.domain.OwnGuild
 import top.cxmeow.risingstones.network.RisingStonesHttpClient
 import top.cxmeow.risingstones.network.RisingStonesHttpRequest
@@ -197,26 +198,33 @@ class GuildApiServiceTest {
     }
 
     @Test
-    fun acceptedCodesRemainPayloadStrictAndDoNotRefresh() = runTest {
-        for (code in listOf(10000, 10002)) {
-            val transport = GuildTransport().apply { body = envelope("""{"gc_id":"0"}""", code) }
-            val provider = GuildProvider()
-            assertEquals(OwnGuild.None, service(transport, provider).ownGuild())
-            assertEquals(0, provider.refreshes)
+    fun strictSuccessRemainsPayloadStrictAndDoesNotRefresh() = runTest {
+        val transport = GuildTransport().apply { body = envelope("""{"gc_id":"0"}""", 10000) }
+        val provider = GuildProvider()
+        assertEquals(OwnGuild.None, service(transport, provider).ownGuild())
+        assertEquals(0, provider.refreshes)
 
-            transport.body = """{"code":$code,"data":{"gc_id":"-1"}}"""
-            try {
-                service(transport, provider).ownGuild()
-                fail()
-            } catch (_: GuildException.InvalidResponse) {
-            }
-            assertEquals(0, provider.refreshes)
+        transport.body = """{"code":10000,"data":{"gc_id":"-1"}}"""
+        try {
+            service(transport, provider).ownGuild()
+            fail()
+        } catch (_: GuildException.InvalidResponse) {
         }
+        assertEquals(0, provider.refreshes)
+
+        transport.body = envelope("""{"gc_id":"0"}""", 10002)
+        try {
+            service(transport, provider).ownGuild()
+            fail()
+        } catch (error: GuildException.Business) {
+            assertEquals(10002, error.code)
+        }
+        assertEquals(0, provider.refreshes)
     }
 
     @Test
-    fun authenticationRefreshesOnceWhileMissingOrRevokedCapabilitySendsNothingFurther() = runTest {
-        val transport = GuildTransport().apply { body = """{"code":10403,"data":null}""" }
+    fun authenticationRefreshesOnceWhileNumericBusinessCodesDoNotTriggerAuth() = runTest {
+        val transport = GuildTransport().apply { body = """{"code":10403,"msg":"未登录","data":null}""" }
         val provider = GuildProvider()
         try {
             service(transport, provider).ownGuild()
@@ -225,6 +233,19 @@ class GuildApiServiceTest {
         }
         assertEquals(1, provider.refreshes)
         assertEquals(2, transport.requests.size)
+
+        for (code in listOf(10001, 10003, 10004, 10005, 10403)) {
+            val bizTransport = GuildTransport().apply { body = """{"code":$code,"msg":"业务失败","data":null}""" }
+            val bizProvider = GuildProvider()
+            try {
+                service(bizTransport, bizProvider).ownGuild()
+                fail()
+            } catch (error: GuildException.Business) {
+                assertEquals(code, error.code)
+            }
+            assertEquals(0, bizProvider.refreshes)
+            assertEquals(1, bizTransport.requests.size)
+        }
 
         val unavailableTransport = GuildTransport()
         val unavailable = GuildProvider().apply { capabilities = emptySet() }
@@ -235,7 +256,7 @@ class GuildApiServiceTest {
         }
         assertTrue(unavailableTransport.requests.isEmpty())
 
-        val revokedTransport = GuildTransport().apply { body = """{"code":10001,"data":null}""" }
+        val revokedTransport = GuildTransport().apply { body = """{"code":401,"msg":"登录失效","data":null}""" }
         val revoked = GuildProvider().apply { revokeOnRefresh = true }
         try {
             service(revokedTransport, revoked).ownGuild()
@@ -243,6 +264,90 @@ class GuildApiServiceTest {
         } catch (_: GuildException.Unavailable) {
         }
         assertEquals(1, revokedTransport.requests.size)
+    }
+
+    @Test
+    fun guildInfoLabelsPhotoMultiUrlsMembershipFlagsAndMemberDeduplication() = runTest {
+        val transport = GuildTransport().apply {
+            body = envelope(INFO.replace("\"guild_label\":null", "\"guild_label\":\"休闲, 副本, 社交\""))
+        }
+        val info = service(transport).info(GuildId("123"))
+        assertEquals(listOf("休闲", "副本", "社交"), info.labels)
+        assertFalse(transport.requests.last().url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
+
+        transport.body = envelope("""{
+            "count":"1",
+            "is_guild_member":1,
+            "is_guild_master":"1",
+            "rows":[{
+                "id":"7",
+                "photo_url":"https://ff14risingstones.gcloud.com.cn/guild/a.png, https://ff14risingstones.gcloud.com.cn/guild/b.png",
+                "character_name":"Photographer"
+            }]
+        }""")
+        val photoPage = service(transport).readPhotoPage(GuildId("123"), 1)
+        assertTrue(photoPage.isGuildMember)
+        assertTrue(photoPage.isGuildMaster)
+        assertEquals(
+            "https://ff14risingstones.gcloud.com.cn/guild/a.png",
+            photoPage.page.items.single().photo.photoUrl,
+        )
+
+        transport.body = envelope("""{
+            "id":"7","guild_id":"123",
+            "photo_url":"https://ff14risingstones.gcloud.com.cn/guild/a.png,https://ff14risingstones.gcloud.com.cn/guild/b.png",
+            "title":"Guild Night","created_at":"2026-10-18 12:00:00","is_mine":1,
+            "character_name":"Photographer"
+        }""")
+        val photoDetail = service(transport).photo(7)
+        assertEquals(
+            "https://ff14risingstones.gcloud.com.cn/guild/a.png",
+            photoDetail.photoUrl,
+        )
+        assertEquals(
+            listOf(
+                "https://ff14risingstones.gcloud.com.cn/guild/a.png",
+                "https://ff14risingstones.gcloud.com.cn/guild/b.png",
+            ),
+            photoDetail.photoUrls,
+        )
+        assertEquals("Guild Night", photoDetail.title)
+        assertEquals(java.time.Instant.parse("2026-10-18T04:00:00Z"), photoDetail.createdAt)
+        assertTrue(photoDetail.isMine)
+
+        transport.body = envelope(
+            INFO.replace("\"member_num\":\"12\"", "\"member_num\":\"30.0\"")
+                .replace("\"active_member_num\":\"4\"", "\"active_member_num\":\"15.0\"")
+                .replace("\"house_remain_day\":\"3 days\"", "\"house_remain_day\":\"12.0\""),
+        )
+        val decimalInfo = service(transport).info(GuildId("123"))
+        assertEquals(30, decimalInfo.memberCount)
+        assertEquals(15, decimalInfo.activeMemberCount)
+        assertEquals(12, decimalInfo.housing.remainingDaysInt)
+
+        transport.body = envelope(REPLIES)
+        service(transport).replies(rootParentId = 31, page = 1, order = GuildPhotoSubCommentOrder.Hottest)
+        assertEquals("hottest", transport.requests.last().url.toHttpUrl().queryParameter("order"))
+        service(transport).replies(rootParentId = 31, page = 1, order = GuildPhotoSubCommentOrder.Latest)
+        assertEquals("latest", transport.requests.last().url.toHttpUrl().queryParameter("order"))
+
+        transport.body = envelope("""{
+            "registered":[
+                {"uuid":"u1","character_name":"First"},
+                {"uuid":"u1","character_name":"Duplicate"},
+                {"uuid":"u2","character_name":"Second"}
+            ],
+            "unRegister":[
+                {"area_name":"A","group_name":"G","character_name":"N"},
+                {"area_name":"A","group_name":"G","character_name":"N"},
+                {"area_name":"A","group_name":"G","character_name":"N2"}
+            ]
+        }""")
+        val members = service(transport).members(GuildId("123"))
+        assertEquals(listOf("u1", "u2"), members.registered.map { it.authorUuid })
+        assertEquals(listOf("N", "N2"), members.unregistered.map { it.characterName })
+        assertEquals(3, members.sourceRows?.registered)
+        assertEquals(3, members.sourceRows?.unregistered)
     }
 
     @Test
@@ -314,12 +419,12 @@ class GuildApiServiceTest {
     @Test
     fun validatorGrantsNoGuildStateAfterOnlyTheBasicRead() = runTest {
         val transport = GuildTransport().apply {
-            body = envelope("""{"gc_id":"0"}""", 10002)
+            body = envelope("""{"gc_id":"0"}""", 10000)
         }
         val base = RisingStonesSessionValidator {
             RisingStonesSessionValidation(
                 displayName = "Fixture",
-                code = 10002,
+                code = 10000,
                 capabilities = setOf(RisingStonesCapability.AccountRead, RisingStonesCapability.GuildRead),
             )
         }

@@ -16,19 +16,15 @@ internal class ExplorationApiReader(
     private val client: RisingStonesPublicApiClient,
     private val session: RisingStonesSessionProvider,
     private val json: Json,
-    private val temporarySessionId: String,
+    private val nextTempSuid: () -> String,
 ) {
     suspend fun overview(board: ExplorationBoard, query: ExplorationQuery = ExplorationQuery()): ExplorationOverview = supervisorScope {
         val native = query.profile == ExplorationQueryProfile.AstriaNative
-        // Apple has no verified Deep Dungeon status flag. Do not invent one for its Debug reader.
-        if (!(native && board == ExplorationBoard.DeepDungeon)) {
-            val availability = get("dataOpenStatus", nativeQuery(query), native) as? JsonObject ?: throw ExplorationException.InvalidResponse
-            val key = if (board == ExplorationBoard.OccultCrescent) "mkd" else "page_a"
-            val flag = availability.text(key)?.trim() ?: throw ExplorationException.InvalidResponse
-            val available = if (native) flag.isNotEmpty() && flag != "0"
-                else (flag.toIntOrNull() ?: throw ExplorationException.InvalidResponse) == 1
-            if (!available) return@supervisorScope ExplorationOverview(board, false, emptyList(), emptyList())
-        }
+        val availability = get("dataOpenStatus", nativeQuery(query), native) as? JsonObject ?: throw ExplorationException.InvalidResponse
+        val key = if (board == ExplorationBoard.OccultCrescent) "mkd" else "page_a"
+        val flag = availability.text(key)?.trim() ?: throw ExplorationException.InvalidResponse
+        val available = flag.isNotEmpty() && flag != "0"
+        if (!available) return@supervisorScope ExplorationOverview(board, false, emptyList(), emptyList())
         val definitions = when {
             !native -> if (board == ExplorationBoard.OccultCrescent) OccultDefinitions else DeepDefinitions
             board == ExplorationBoard.OccultCrescent -> OccultDefinitions.filter { it.kind in listOf(Overview, PhantomJobs, AcquiredItems, TreasureChests, Aether) }
@@ -64,8 +60,8 @@ internal class ExplorationApiReader(
             }
             ExplorationBoard.DeepDungeon -> when (kind) {
                 TreasureHistory, ItemHistory -> Definition(kind, "getDDHistory4", HistoryFields,
-                    if (query.profile == ExplorationQueryProfile.AstriaNative) emptyList()
-                    else DeepQuery + q("catalog_type", if (kind == TreasureHistory) "treasure" else "item"))
+                    (if (query.profile == ExplorationQueryProfile.AstriaNative) emptyList() else DeepQuery) +
+                        q("catalog_type", if (kind == TreasureHistory) "treasure" else "item"))
                 else -> throw ExplorationException.Unavailable
             }
         }
@@ -169,38 +165,52 @@ internal class ExplorationApiReader(
         authorizer.authorize(RisingStonesRequestContext(path, RisingStonesAuthenticationRequirement.Required,
             RisingStonesCapability.PersonalData), RisingStonesHeaderSink { key, value -> headers[key] = value })
         requireAccess()
-        val response = try { client.execute(RisingStonesApiRequest(path, query = query, headers = headers))
+        val response = try {
+            client.execute(
+                RisingStonesApiRequest(
+                    path,
+                    query = query.withTempSuid(nextTempSuid()),
+                    headers = headers,
+                ),
+            )
         } catch (error: CancellationException) { throw error
         } catch (error: Exception) {
             requireAccess()
-            val status = generateSequence<Throwable>(error) { it.cause }
-                .filterIsInstance<RisingStonesHttpException.ServerResponse>().firstOrNull()?.statusCode
-            if (status in listOf(401, 403)) throw ExplorationException.AuthenticationRequired
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ||
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+            ) throw ExplorationException.AuthenticationRequired
             throw ExplorationException.Network
         }
         requireAccess()
-        if (response.statusCode in listOf(401, 403)) throw ExplorationException.AuthenticationRequired
+        if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+            throw ExplorationException.AuthenticationRequired
+        }
         if (response.statusCode !in 200..299) throw ExplorationException.Network
         val root = try { json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
         } catch (_: IllegalArgumentException) { null } ?: throw ExplorationException.InvalidResponse
         val code = root.text("code")?.toIntOrNull()
-        if (RisingStonesResponsePolicy.accepts(code)) {
+        if (RisingStonesResponsePolicy.isStrictSuccess(code)) {
             return if (native) root["data"] ?: JsonNull
             else root["data"]?.takeUnless { it is JsonNull } ?: throw ExplorationException.InvalidResponse
         }
-        when (code) {
-            10001, 10403, 10105 -> throw ExplorationException.AuthenticationRequired
-            null -> throw ExplorationException.InvalidResponse
-            else -> throw ExplorationException.Business(code)
+        if (code == null) throw ExplorationException.InvalidResponse
+        if (RisingStonesIdentityConflictDetector.isIdentityConflict(code) ||
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(root)
+        ) {
+            throw ExplorationException.AuthenticationRequired
         }
+        throw ExplorationException.Business(code)
     }
 
     private fun nativeQuery(query: ExplorationQuery, endpoint: String = "", additional: List<RisingStonesApiQueryItem> = emptyList()): List<RisingStonesApiQueryItem> {
         if (query.profile != ExplorationQueryProfile.AstriaNative) return emptyList()
         return buildList {
-            if (endpoint.startsWith("getDD")) add(q("dd_type", query.deepDungeonType.wireValue))
+            when (endpoint) {
+                in NativeDeepTypedEndpoints -> add(q("dd_type", query.deepDungeonType.wireValue))
+                in NativeDeepQuantumEndpoints -> add(q("territory_type", "1311"))
+            }
             addAll(additional.filterNot { it.name in listOf("dd_type", "territory_type", "tempsuid") })
-            add(q("tempsuid", temporarySessionId))
+            add(q("tempsuid", nextTempSuid()))
         }
     }
 
@@ -251,14 +261,26 @@ private val DeepDefinitions = listOf(
         "area_name" to Area, "group_name" to World, "job_name" to ClassJob), SpecialQuery),
 )
 
-// The native Debug contract uses dd_type for every DD endpoint, and has no verified territory filter.
+private val NativeDeepTypedEndpoints = setOf(
+    "getDDTerr1",
+    "getDDItem3",
+    "getDDHistory4",
+    "getDDAchieve5",
+    "getDDDeadPoint6",
+)
+private val NativeDeepQuantumEndpoints = setOf(
+    "getDDGaoNan2",
+    "getDDFirstTeam7",
+)
+
 private val NativeDeepDefinitions = listOf(
     Definition(Overview, "getDDTerr1", listOf("clear_times" to Clears, "clearTimes" to Clears,
         "total_clear_time" to Clears, "weapon_level" to WeaponLevel, "armor_level" to ArmorLevel,
         "enchanted_level" to EnchantedLevel, "enchantedLevel" to EnchantedLevel)),
     Definition(SpecialBattle, "getDDGaoNan2", DeepDefinitions.first { it.kind == SpecialBattle }.fields),
     Definition(AcquiredItems, "getDDItem3", ItemFields),
-    Definition(ItemHistory, "getDDHistory4", HistoryFields),
+    Definition(ItemHistory, "getDDHistory4", HistoryFields, listOf(q("catalog_type", "item"))),
+    Definition(TreasureHistory, "getDDHistory4", HistoryFields, listOf(q("catalog_type", "treasure"))),
     Definition(Achievements, "getDDAchieve5", AchievementFields),
     Definition(DeathLocations, "getDDDeadPoint6", listOf("point_x" to X, "point_y" to Y)),
     Definition(FirstClearTeam, "getDDFirstTeam7", DeepDefinitions.first { it.kind == FirstClearTeam }.fields),

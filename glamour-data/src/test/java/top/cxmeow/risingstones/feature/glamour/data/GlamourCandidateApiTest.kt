@@ -19,31 +19,33 @@ import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 
 class GlamourCandidateApiTest {
     @Test
-    fun detailOmitsOnlyUnequippedSentinelsAndRetainsUnknownPositiveEquipment() = runBlocking {
+    fun detailRetainsUnequippedEquipmentEntriesAndDropsOnlyMissingSlot() = runBlocking {
         val transport = CandidateTransport().apply {
             payload = """{"id":1,"equipments":[
                 {"slot":"HEAD","equipment_id":-1,"name":"Unequipped"},
                 {"slot":"BODY","equipmentId":"-1"},
+                {"equipment_id":99,"name":"Missing slot"},
                 {"slot":"HANDS","equipment_id":42,"name":null},
                 {"slot":"LEGS","equipmentId":"43","name":"Fixture equipment",
                  "iconId":"123","dyeIds":["7"],"dyes":[{"id":7,"name":"Fixture dye"}]}
             ]}"""
         }
         val equipment = service(transport).fetchDetail(1).equipments
-        assertEquals(listOf(42, 43), equipment.map { it.equipmentId })
-        assertNull(equipment.first().name)
+        assertEquals(listOf(-1, -1, 42, 43), equipment.map { it.equipmentId })
+        assertNull(equipment[2].name)
         assertEquals("Fixture equipment", equipment.last().name)
         assertEquals("123", equipment.last().iconId)
         assertEquals("Fixture dye", equipment.last().dye(0)?.name)
     }
 
     @Test
-    fun detailOmitsUnequippedAccessoriesForBothFieldConventions() = runBlocking {
+    fun detailOmitsNonPositiveAccessoriesForBothFieldConventions() = runBlocking {
         val transport = CandidateTransport()
         val service = service(transport)
         for (ornament in listOf(
             """"ort_info":{"glasses_id":-1,"glasses_name":"Unused glasses","ornament_id":"-1","ornament_name":"Unused ornament"}""",
-            """"ortInfo":{"glassesId":"-1","glassesName":"Unused glasses","ornamentId":-1,"ornamentName":"Unused ornament"}""",
+            """"ortInfo":{"glassesId":"0","glassesName":"Zero glasses","ornamentId":0,"ornamentName":"Zero ornament"}""",
+            """"ortInfo":{"glassesId":"-5","glassesName":"Neg glasses","ornamentId":-5,"ornamentName":"Neg ornament"}""",
         )) {
             transport.payload = """{"id":1,$ornament}"""
             val detail = service.fetchDetail(1)

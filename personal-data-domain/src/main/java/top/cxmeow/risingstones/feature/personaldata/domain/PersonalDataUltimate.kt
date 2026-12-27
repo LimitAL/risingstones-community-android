@@ -56,4 +56,13 @@ data class UltimateCompanion(
 )
 data class UltimatePhaseRecord(val phase: String, val reachedAt: UltimateRecordTime?)
 /** Original server coordinates. Coordinate transforms belong to the presentation projection. */
-data class UltimateDeathRecord(val x: Double?, val y: Double?)
+data class UltimateDeathRecord @JvmOverloads constructor(
+    val x: Double?,
+    val y: Double?,
+    val period: String? = null,
+    val occurredAt: UltimateRecordTime? = null,
+) {
+    @Deprecated("Binary compatibility", level = DeprecationLevel.HIDDEN)
+    fun copy(x: Double?, y: Double?): UltimateDeathRecord =
+        UltimateDeathRecord(x, y, period, occurredAt)
+}

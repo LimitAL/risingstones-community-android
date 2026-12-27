@@ -11,7 +11,7 @@ import top.cxmeow.risingstones.feature.personaldata.domain.ExplorationSectionKin
 import top.cxmeow.risingstones.network.*
 
 class ExplorationApiTest {
-    @Test fun accepted10002OverviewReadsNeverRefreshDespiteAuthenticationMessages() = runBlocking {
+    @Test fun nonStrictCode10002IsRejectedOnExplorationReadsWithoutRefreshing() = runBlocking {
         val transport = ExplorationTransport().apply {
             defaultCode = 10002
             message = "未登录"
@@ -19,38 +19,35 @@ class ExplorationApiTest {
         }
         val session = ExplorationSession()
 
-        val result = service(transport, session).fetchExplorationOverview(ExplorationBoard.OccultCrescent)
+        try {
+            service(transport, session).fetchExplorationOverview(ExplorationBoard.OccultCrescent)
+            fail("10002 must be rejected on strict personal data endpoints")
+        } catch (_: ExplorationException.Business) { }
 
-        assertTrue(result.available)
-        assertEquals("14", result.metrics.single().value)
-        assertTrue(result.sections.all { it.failure == null })
-        assertEquals(8, transport.requests.size)
-        assertEquals(8, transport.requests.map { it.url.toHttpUrl().pathSegments.last() }.distinct().size)
+        assertEquals(1, transport.requests.size)
         assertEquals(0, session.refreshes)
     }
 
-    @Test fun acceptedCodesStillRequireAvailabilityPayloadAndFlagsWithoutRefresh() = runBlocking {
-        for (code in listOf(10000, 10002)) {
-            for (payload in listOf("null", "[]", "{}")) {
-                val transport = ExplorationTransport().apply {
-                    defaultCode = code
-                    message = "未登录"
-                    payloads["dataOpenStatus"] = payload
-                }
-                val session = ExplorationSession()
-
-                try { service(transport, session).fetchExplorationOverview(ExplorationBoard.OccultCrescent); fail() }
-                catch (_: ExplorationException.InvalidResponse) { }
-
-                assertEquals(1, transport.requests.size)
-                assertEquals(0, session.refreshes)
+    @Test fun accepted10000StillRequiresAvailabilityPayloadAndFlagsWithoutRefresh() = runBlocking {
+        for (payload in listOf("null", "[]", "{}")) {
+            val transport = ExplorationTransport().apply {
+                defaultCode = 10000
+                message = "未登录"
+                payloads["dataOpenStatus"] = payload
             }
+            val session = ExplorationSession()
+
+            try { service(transport, session).fetchExplorationOverview(ExplorationBoard.OccultCrescent); fail() }
+            catch (_: ExplorationException.InvalidResponse) { }
+
+            assertEquals(1, transport.requests.size)
+            assertEquals(0, session.refreshes)
         }
     }
 
-    @Test fun accepted10002InvalidSectionPayloadRemainsSectionFailure() = runBlocking {
+    @Test fun invalidSectionPayloadRemainsSectionFailureWithoutRefresh() = runBlocking {
         val transport = ExplorationTransport().apply {
-            defaultCode = 10002
+            defaultCode = 10000
             payloads["getMKDItemUse3"] = "null"
             payloads["getMKDTotal1"] = """[{"gold_num":"14"}]"""
         }

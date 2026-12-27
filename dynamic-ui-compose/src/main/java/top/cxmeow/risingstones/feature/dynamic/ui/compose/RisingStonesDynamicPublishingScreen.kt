@@ -118,6 +118,17 @@ fun RisingStonesDynamicPublishingScreen(
                             modifier = Modifier.testTag("dynamic-publish-images")) {
                             Text(stringResource(R.string.dynamic_publish_choose_images, state.images.size))
                         }
+                        Spacer(Modifier.weight(1f))
+                        val count = DynamicContentRules.textLength(state.editor.text)
+                        if (count * 5 > DynamicContentRules.MaximumContentLength * 4) {
+                            Text(
+                                text = "$count/${DynamicContentRules.MaximumContentLength}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (count >= DynamicContentRules.MaximumContentLength)
+                                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically),
+                            )
+                        }
                     }
                     if (state.editor.emojiPickerOpen) LazyVerticalGrid(GridCells.Adaptive(48.dp),
                         Modifier.fillMaxWidth().height(192.dp).testTag("dynamic-publish-emoji-picker")) {
@@ -215,6 +226,7 @@ internal fun DynamicVisibility.label() = when (this) {
 
 internal fun DynamicPublishingError.label() = when (this) {
     DynamicPublishingError.ContentRequired -> R.string.dynamic_publish_content_required
+    DynamicPublishingError.ContentTooLong -> R.string.dynamic_publish_content_too_long
     DynamicPublishingError.TooManyImages -> R.string.dynamic_publish_too_many_images
     DynamicPublishingError.InvalidImage -> R.string.dynamic_image_invalid
     DynamicPublishingError.UploadFailed -> R.string.dynamic_upload_failed

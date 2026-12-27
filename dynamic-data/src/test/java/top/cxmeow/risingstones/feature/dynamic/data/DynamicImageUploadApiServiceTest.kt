@@ -14,7 +14,7 @@ import top.cxmeow.risingstones.feature.dynamic.domain.*
 import top.cxmeow.risingstones.network.*
 
 class DynamicImageUploadApiServiceTest {
-    @Test fun commentUsesDefaultChannelAndOnlyCosCredentialsReachTheImageStore() = runTest {
+    @Test fun commentUsesDynamicChannelWithTempSuidAndOnlyCosCredentialsReachTheImageStore() = runTest {
         val fixture = UploadFixture()
         assertFalse(fixture.service.canUploadImages)
         assertTrue(fixture.service.canAttemptImageUpload)
@@ -23,7 +23,8 @@ class DynamicImageUploadApiServiceTest {
             val token = fixture.requests[fixture.requests.size - 2]
             val put = fixture.requests.last()
             assertEquals("/api/common/getCOSTokenI", token.url.toHttpUrl().encodedPath)
-            assertEquals("default", token.url.toHttpUrl().queryParameter("channel"))
+            assertEquals("dynamic", token.url.toHttpUrl().queryParameter("channel"))
+            assertFalse(token.url.toHttpUrl().queryParameter("tempsuid").isNullOrBlank())
             assertEquals("synthetic-login-agent", token.headers["User-Agent"])
             assertTrue(token.headers.containsKey("Cookie"))
             assertEquals(RisingStonesHttpMethod.Put, put.method)
@@ -80,7 +81,8 @@ class DynamicImageUploadApiServiceTest {
                 when (request.method) {
                     RisingStonesHttpMethod.Get -> {
                         check(url.encodedPath == "/api/common/getCOSTokenI")
-                        check(url.queryParameter("channel") == if (publishing) "dynamic" else "default")
+                        check(url.queryParameter("channel") == "dynamic")
+                        check(!url.queryParameter("tempsuid").isNullOrBlank())
                         response(body = if (publishing) ValidToken.replace("guild/fixture", "dynamic/fixture") else ValidToken)
                     }
                     RisingStonesHttpMethod.Put -> {

@@ -218,17 +218,33 @@ private fun DynamicDetail(state: DynamicUiState, model: DynamicViewModel, action
 
 @Composable
 private fun Entry(entry: DynamicEntry, modifier: Modifier, preview: Boolean) {
+    var spoilerRevealed by remember(entry.id, entry.isSpoiler) { mutableStateOf(!entry.isSpoiler) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         DynamicAuthorIdentity(entry.author)
         Text(listOf(entry.author.areaName, entry.author.groupName).filter(String::isNotBlank).joinToString(" / "),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        DynamicRichText(entry.contentHtml, maxLines = if (preview) 5 else Int.MAX_VALUE)
-        Images(entry.imageUrls)
+        if (!spoilerRevealed) {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.dynamic_spoiler_hidden), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { spoilerRevealed = true }) {
+                        Text(stringResource(R.string.dynamic_spoiler_reveal))
+                    }
+                }
+            }
+        } else {
+            DynamicRichText(entry.contentHtml, maxLines = if (preview) 5 else Int.MAX_VALUE)
+            Images(entry.imageUrls)
+        }
         entry.reference?.let { source ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(source.origin.label()), style = MaterialTheme.typography.labelSmall)
                     if (source.title.isNotBlank()) Text(source.title, style = MaterialTheme.typography.titleSmall)
+                    source.section?.takeIf(String::isNotBlank)?.let { section ->
+                        Text(section, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (!preview && source.description.isNotBlank()) Text(
                         remember(source.description) { AnnotatedString.fromHtml(source.description) })
                     Images(source.imageUrls.take(if (preview) 1 else 9))
@@ -236,7 +252,11 @@ private fun Entry(entry: DynamicEntry, modifier: Modifier, preview: Boolean) {
             }
         }
         Text(stringResource(R.string.dynamic_counts, entry.commentCount, entry.likeCount), style = MaterialTheme.typography.labelSmall)
-        entry.createdAt?.let { Text(remember(it) { DateFormat.format(it) }, style = MaterialTheme.typography.labelSmall) }
+        val meta = listOfNotNull(
+            entry.createdAt?.let { remember(it) { DateFormat.format(it) } },
+            entry.ipLocation?.takeIf(String::isNotBlank),
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -280,8 +300,14 @@ private fun DynamicOrigin.label(): Int = when (this) {
     DynamicOrigin.Post -> R.string.dynamic_origin_post
     DynamicOrigin.Guide -> R.string.dynamic_origin_guide
     DynamicOrigin.Glamour -> R.string.dynamic_origin_glamour
+    DynamicOrigin.AdventureReview -> R.string.dynamic_origin_adventure_review
     DynamicOrigin.Unknown -> R.string.dynamic_source
-    else -> R.string.dynamic_origin_recruitment
+    DynamicOrigin.BeginnerRecruitment,
+    DynamicOrigin.DutyRecruitment,
+    DynamicOrigin.GuildRecruitment,
+    DynamicOrigin.RolePlayRecruitment,
+    DynamicOrigin.OtherRecruitment,
+    -> R.string.dynamic_origin_recruitment
 }
 
 private val DateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())

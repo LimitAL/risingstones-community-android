@@ -64,7 +64,10 @@ class GuildOperationIntegrationTest {
 
             val registration = fixture.requests.single { it.path == RegisterPath }
             assertEquals(RisingStonesHttpMethod.Post, registration.method)
-            assertEquals(mapOf("photo_url" to uploaded.url, "guild_id" to FixtureGuild.value), registration.formFields())
+            val fields = registration.formFields()
+            assertEquals(uploaded.url, fields["photo_url"])
+            assertEquals(FixtureGuild.value, fields["guild_id"])
+            assertFalse(fields["tempsuid"].isNullOrBlank())
         }
 
         assertEquals(listOf(RisingStonesHttpMethod.Get, RisingStonesHttpMethod.Put,
@@ -181,7 +184,11 @@ class GuildOperationIntegrationTest {
         assertEquals(1, fixture.requests.count { it.method == RisingStonesHttpMethod.Put })
         val writes = fixture.requests.filter { it.path == RegisterPath }
         assertEquals(2, writes.size)
-        assertArrayEquals(writes.first().body, writes.last().body)
+        val firstFields = writes.first().formFields()
+        val lastFields = writes.last().formFields()
+        assertEquals(firstFields - "tempsuid", lastFields - "tempsuid")
+        assertFalse(firstFields["tempsuid"].isNullOrBlank())
+        assertFalse(lastFields["tempsuid"].isNullOrBlank())
         assertEquals(2, fixture.requests.count { it.path == IdentityPath })
         assertEquals(2, fixture.requests.count { it.path == GuildInfoPath })
         assertEquals(1, fixture.validations)
@@ -225,7 +232,7 @@ private class GuildOperationFixture {
                 request.path == GuildInfoPath -> response(
                     """{"code":10000,"data":{"guild_id":"123","master_id":"456","isGuildMember":1}}""",
                 )
-                request.path == RegisterPath -> response("""{"code":10002,"data":null}""")
+                request.path == RegisterPath -> response("""{"code":10000,"data":null}""")
                 else -> throw AssertionError("Unexpected synthetic request ${request.method} ${request.path}")
             }
         }

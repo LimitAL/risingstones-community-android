@@ -57,7 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
+import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,12 +81,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.cxmeow.risingstones.core.community.RisingStonesSpoilerRevealState
+import top.cxmeow.risingstones.core.community.RisingStonesSpoilerText
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumAuthor
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumComment
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentOrder
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumFeedFilter
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchOrder
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchField
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchScope
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumContentKind
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumLinkParser
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostBodyBlock
@@ -94,6 +99,7 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostVote
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumRichTextSegment
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumResourceUrls
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumService
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSummary
 import top.cxmeow.risingstones.feature.forum.presentation.OfficialForumDetailUiState
 import top.cxmeow.risingstones.feature.forum.presentation.OfficialForumDetailViewModel
 import top.cxmeow.risingstones.feature.forum.presentation.OfficialForumDetailViewModelFactory
@@ -317,6 +323,10 @@ private fun ForumListPane(
 ) {
     val browsing by viewModel.browsingState.collectAsStateWithLifecycle()
     val textSearch by viewModel.searchState.collectAsStateWithLifecycle()
+    val userSearch by viewModel.userSearchState.collectAsStateWithLifecycle()
+    val isUserSearchActive = userSearch.available &&
+        state.contentKind == OfficialForumContentKind.Post &&
+        userSearch.scope == OfficialForumSearchScope.Users
     Column(modifier) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -357,7 +367,25 @@ private fun ForumListPane(
                     }
                 },
             )
-            if (textSearch.available && state.searchText.isNotBlank()) {
+            if (userSearch.available && state.contentKind == OfficialForumContentKind.Post &&
+                state.searchText.isNotBlank()
+            ) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = userSearch.scope == OfficialForumSearchScope.Posts,
+                        onClick = { viewModel.setSearchScope(OfficialForumSearchScope.Posts) },
+                        modifier = Modifier.testTag("forum-search-scope-posts"),
+                        label = { Text(stringResource(R.string.forum_search_scope_posts)) },
+                    )
+                    FilterChip(
+                        selected = userSearch.scope == OfficialForumSearchScope.Users,
+                        onClick = { viewModel.setSearchScope(OfficialForumSearchScope.Users) },
+                        modifier = Modifier.testTag("forum-search-scope-users"),
+                        label = { Text(stringResource(R.string.forum_search_scope_users)) },
+                    )
+                }
+            }
+            if (!isUserSearchActive && textSearch.available && state.searchText.isNotBlank()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OfficialForumSearchField.entries.forEach { field ->
                         FilterChip(
@@ -370,7 +398,7 @@ private fun ForumListPane(
                     }
                 }
             }
-            if (state.loadedSearchText.isNotEmpty()) {
+            if (!isUserSearchActive && state.loadedSearchText.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OfficialForumSearchOrder.entries.forEach { order ->
                         FilterChip(
@@ -381,7 +409,7 @@ private fun ForumListPane(
                         )
                     }
                 }
-            } else if (browsing.available) {
+            } else if (!isUserSearchActive && browsing.available) {
                 val filters = if (state.contentKind == OfficialForumContentKind.Post) {
                     listOf(OfficialForumFeedFilter.Default, OfficialForumFeedFilter.Latest,
                         OfficialForumFeedFilter.Refined)
@@ -404,7 +432,7 @@ private fun ForumListPane(
                     }
                 }
             }
-            if (state.parts.isNotEmpty()) {
+            if (!isUserSearchActive && state.parts.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(selected = state.selectedPartIds.isEmpty(),
@@ -442,6 +470,52 @@ private fun ForumListPane(
             }
         }
         HorizontalDivider()
+        if (isUserSearchActive) {
+            when {
+                userSearch.status == OfficialForumLoadStatus.Loading && userSearch.users.isEmpty() -> {
+                    ForumLoading(Modifier.fillMaxSize())
+                }
+                userSearch.status == OfficialForumLoadStatus.Failed && userSearch.users.isEmpty() -> {
+                    ForumRetry(
+                        text = stringResource(R.string.forum_load_failed),
+                        onRetry = viewModel::submitSearch,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                userSearch.status == OfficialForumLoadStatus.Loaded && userSearch.users.isEmpty() -> {
+                    ForumMessage(
+                        text = stringResource(R.string.forum_empty),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().testTag("forum-user-search-list"),
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(userSearch.users, key = OfficialForumUserSummary::uuid) { user ->
+                            ForumUserSearchCard(user)
+                        }
+                        item {
+                            when {
+                                userSearch.isLoadingMore -> ForumLoading(Modifier.fillMaxWidth().height(64.dp))
+                                userSearch.loadMoreFailed -> ForumRetry(
+                                    text = stringResource(R.string.forum_load_more_failed),
+                                    onRetry = viewModel::loadMoreUsers,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                userSearch.users.size < userSearch.total -> Button(
+                                    onClick = viewModel::loadMoreUsers,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(stringResource(R.string.forum_load_more)) }
+                            }
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
         if (state.posts.isNotEmpty() && state.status == OfficialForumLoadStatus.Loading) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -582,26 +656,34 @@ private fun ForumPostCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (post.excerpt.isNotBlank()) {
+            if (post.isSpoiler) {
                 Text(
-                    text = post.excerpt,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stringResource(R.string.forum_spoiler_hidden_post),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-            post.coverImageUrls.firstOrNull()?.let { imageUrl ->
-                RisingStonesRemoteImage(
-                    url = imageUrl,
-                    contentDescription = post.title,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 220.dp)
-                        .clip(RoundedCornerShape(10.dp)),
-                    contentScale = ContentScale.Crop,
-                    fallback = {},
-                )
+            } else {
+                if (post.excerpt.isNotBlank()) {
+                    Text(
+                        text = post.excerpt,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                post.coverImageUrls.firstOrNull()?.let { imageUrl ->
+                    RisingStonesRemoteImage(
+                        url = imageUrl,
+                        contentDescription = post.title,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 220.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                        contentScale = ContentScale.Crop,
+                        fallback = {},
+                    )
+                }
             }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -762,6 +844,7 @@ private fun ForumDetailContent(
     modifier: Modifier,
 ) {
     val detail = state.detail ?: return
+    var spoilerRevealed by remember(detail.id, detail.isSpoiler) { mutableStateOf(!detail.isSpoiler) }
     LazyColumn(
         state = scrollState,
         modifier = modifier.testTag("forum-detail-content"),
@@ -802,17 +885,40 @@ private fun ForumDetailContent(
             if (state.status == OfficialForumLoadStatus.Failed) ForumRetry(
                 stringResource(R.string.forum_refresh_failed), viewModel::load, Modifier.fillMaxWidth())
         }
-        item { ForumPostBody(detail, onOpenPost) }
-        if (detail.votes.isNotEmpty()) {
-            items(detail.votes, key = OfficialForumPostVote::id) { vote ->
-                ForumInteractiveVote(vote,
-                    selected = interaction.voteSelections[vote.id].orEmpty(),
-                    isSubmitting = vote.id in state.submittingVoteIds,
-                    canWrite = viewModel.canInteract,
-                    resultsAvailable = vote.id in interaction.voteResultsAvailable,
-                    error = interaction.voteErrors[vote.id],
-                    onSelection = { viewModel.setVoteSelection(vote.id, it) },
-                    onSubmit = { viewModel.submitSelectedVote(vote.id) })
+        if (!spoilerRevealed) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.forum_spoiler_hidden_post),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Button(onClick = { spoilerRevealed = true }) {
+                            Text(stringResource(R.string.forum_spoiler_reveal))
+                        }
+                    }
+                }
+            }
+        } else {
+            item { ForumPostBody(detail, onOpenPost) }
+            if (detail.visibleVotes.isNotEmpty()) {
+                items(detail.visibleVotes, key = OfficialForumPostVote::id) { vote ->
+                    ForumInteractiveVote(vote,
+                        selected = interaction.voteSelections[vote.id].orEmpty(),
+                        isSubmitting = vote.id in state.submittingVoteIds,
+                        canWrite = viewModel.canInteract,
+                        resultsAvailable = vote.id in interaction.voteResultsAvailable,
+                        error = interaction.voteErrors[vote.id],
+                        onSelection = { viewModel.setVoteSelection(vote.id, it) },
+                        onSubmit = { viewModel.submitSelectedVote(vote.id) })
+                }
             }
         }
         item {
@@ -1079,54 +1185,139 @@ private fun ForumRichSegments(
     textColor: Color = Color.Unspecified,
 ) {
     val uriHandler = LocalUriHandler.current
+    val revealState = remember(segments) { RisingStonesSpoilerRevealState() }
+    var revealRevision by remember(segments) { mutableIntStateOf(0) }
+    val spoilerHint = stringResource(R.string.forum_spoiler_inline_hint)
+    @Suppress("UNUSED_EXPRESSION")
+    revealRevision
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         segments.forEach { segment ->
+            val spoilerId = segment.spoilerId
+            val isHiddenSpoiler = spoilerId != null && !revealState.isRevealed(spoilerId)
+            val spoilerModifier = if (spoilerId != null) {
+                Modifier
+                    .background(
+                        if (isHiddenSpoiler) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        RoundedCornerShape(4.dp),
+                    )
+                    .clickable(onClickLabel = spoilerHint) {
+                        revealState.toggle(spoilerId)
+                        revealRevision++
+                    }
+                    .padding(horizontal = 3.dp)
+            } else Modifier
+            val effectiveColor = if (isHiddenSpoiler) Color.Transparent else textColor
             when (segment) {
-                is OfficialForumRichTextSegment.Mention -> Text(segment.text, style = textStyle, color = textColor)
+                is OfficialForumRichTextSegment.Mention -> Text(
+                    text = if (isHiddenSpoiler) RisingStonesSpoilerText.masked(segment.text) else segment.text,
+                    style = textStyle,
+                    color = effectiveColor,
+                    modifier = spoilerModifier,
+                )
                 is OfficialForumRichTextSegment.Text -> Text(
-                    text = segment.value,
+                    text = if (isHiddenSpoiler) RisingStonesSpoilerText.masked(segment.value) else segment.value,
                     style = textStyle,
-                    color = textColor,
+                    color = effectiveColor,
+                    modifier = spoilerModifier,
                 )
 
-                is OfficialForumRichTextSegment.Link -> Text(
-                    text = segment.text.ifBlank {
-                        stringResource(R.string.forum_open_link)
-                    },
-                    style = textStyle,
-                    color = MaterialTheme.colorScheme.primary,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier.clickable {
-                        val postId = OfficialForumLinkParser.postId(segment.url)
-                        if (postId != null) {
-                            onOpenPost(postId)
-                        } else {
-                            runCatching { uriHandler.openUri(segment.url) }
-                        }
-                    },
-                )
+                is OfficialForumRichTextSegment.Link -> {
+                    val label = segment.text.ifBlank { stringResource(R.string.forum_open_link) }
+                    Text(
+                        text = if (isHiddenSpoiler) RisingStonesSpoilerText.masked(label) else label,
+                        style = textStyle,
+                        color = if (isHiddenSpoiler) Color.Transparent else MaterialTheme.colorScheme.primary,
+                        textDecoration = if (isHiddenSpoiler) TextDecoration.None else TextDecoration.Underline,
+                        modifier = if (isHiddenSpoiler) spoilerModifier else Modifier.clickable {
+                            val postId = OfficialForumLinkParser.postId(segment.url)
+                            if (postId != null) {
+                                onOpenPost(postId)
+                            } else {
+                                runCatching { uriHandler.openUri(segment.url) }
+                            }
+                        },
+                    )
+                }
 
-                is OfficialForumRichTextSegment.Emoji -> RisingStonesRemoteImage(
-                    url = OfficialForumResourceUrls.emojiImageUrl(segment.number),
-                    contentDescription = "[emo${segment.number}]",
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(34.dp),
-                    contentScale = ContentScale.Fit,
-                    fallback = {
-                        Text(
-                            text = "[emo${segment.number}]",
-                            style = textStyle,
-                            color = textColor,
-                        )
-                    },
-                )
+                is OfficialForumRichTextSegment.Emoji -> if (isHiddenSpoiler) {
+                    Text(
+                        text = RisingStonesSpoilerText.MaskedEmoji,
+                        style = textStyle,
+                        color = Color.Transparent,
+                        modifier = spoilerModifier,
+                    )
+                } else {
+                    RisingStonesRemoteImage(
+                        url = OfficialForumResourceUrls.emojiImageUrl(segment.number),
+                        contentDescription = "[emo${segment.number}]",
+                        modifier = spoilerModifier
+                            .width(28.dp)
+                            .height(34.dp),
+                        contentScale = ContentScale.Fit,
+                        fallback = {
+                            Text(
+                                text = "[emo${segment.number}]",
+                                style = textStyle,
+                                color = textColor,
+                            )
+                        },
+                    )
+                }
 
                 is OfficialForumRichTextSegment.Image -> ForumRemoteContentImage(segment.url)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForumUserSearchCard(user: OfficialForumUserSummary) {
+    val author = OfficialForumAuthor(
+        uuid = user.uuid,
+        characterName = user.characterName.ifBlank { user.uuid },
+        areaName = user.areaName,
+        groupName = user.groupName,
+        avatarUrl = user.avatarUrl,
+        adminTag = 0,
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        ForumAuthorIdentity(author, Modifier.fillMaxWidth().padding(12.dp)) {
+            ForumAvatar(author, 40.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = author.characterName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val details = listOfNotNull(
+                    user.locationText.takeIf(String::isNotBlank),
+                    user.followerCount?.let { stringResource(R.string.forum_user_followers, it) },
+                ).joinToString(" · ")
+                if (details.isNotEmpty()) {
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                user.bio?.takeIf(String::isNotBlank)?.let { bio ->
+                    Text(
+                        text = bio,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

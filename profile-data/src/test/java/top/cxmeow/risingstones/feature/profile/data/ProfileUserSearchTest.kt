@@ -37,7 +37,8 @@ class ProfileUserSearchTest {
         assertEquals(2,page.page);assertFalse(page.hasMore);assertNull(page.users[0].followerCount);assertEquals(0L,page.users[1].followerCount)
         assertEquals("Area",page.users[0].areaName);assertEquals("World",page.users[0].groupName);assertEquals("https://static.web.sdo.com/mock.png",page.users[0].avatarUrl)
         val q=wire.requests.single().url.toHttpUrl()
-        assertEquals(setOf("type","keywords","part_id","orderBy","page","limit","pageTime"),q.queryParameterNames)
+        assertEquals(setOf("type","keywords","part_id","orderBy","page","limit","pageTime","tempsuid"),q.queryParameterNames)
+        assertFalse(q.queryParameter("tempsuid").isNullOrBlank())
         assertEquals("6",q.queryParameter("type"));assertEquals("中文 & A",q.queryParameter("keywords"));assertEquals("comment",q.queryParameter("orderBy"));assertEquals("",q.queryParameter("part_id"));assertEquals("",q.queryParameter("pageTime"))
     }
     @Test fun invalidRowsCountsAndUnsafeImagesNeverCreateIdentityOrZeroFacts()=runTest {
@@ -56,8 +57,9 @@ class ProfileUserSearchTest {
     }
     @Test fun refreshOnceErrorsAndCancellationRemainDistinctAndCapabilityIsReadOnly()=runTest {
         val wire=Wire();val session=Session();val service=api(wire,session)
-        wire.code=10001;try{service.searchUsers("x");fail()}catch(_:ProfileException.AuthenticationRequired){}
-        assertEquals(1,session.refreshes);assertEquals(2,wire.requests.size)
+        wire.code=401;try{service.searchUsers("x");fail()}catch(_:ProfileException.AuthenticationRequired){}
+        wire.code=10001;try{service.searchUsers("x");fail()}catch(error:ProfileException.Business){assertEquals(10001,error.code)}
+        assertEquals(1,session.refreshes);assertEquals(3,wire.requests.size)
         wire.code=500;try{service.searchUsers("x");fail()}catch(error:ProfileException.Business){assertEquals(500,error.code)}
         wire.cancel=true;try{service.searchUsers("x");fail()}catch(_:CancellationException){}
         val count=wire.requests.size;session.capabilities=emptySet();try{service.searchUsers("x");fail()}catch(_:ProfileException.Unavailable){}

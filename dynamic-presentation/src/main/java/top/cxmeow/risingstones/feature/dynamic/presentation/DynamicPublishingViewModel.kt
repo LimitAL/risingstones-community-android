@@ -22,7 +22,7 @@ fun interface DynamicPublishingImageSource {
 }
 
 data class DynamicPublishingImage(val id: Long, val source: DynamicPublishingImageSource)
-enum class DynamicPublishingError { ContentRequired, TooManyImages, InvalidImage, UploadFailed, AuthenticationRequired, Unavailable, Failed }
+enum class DynamicPublishingError { ContentRequired, ContentTooLong, TooManyImages, InvalidImage, UploadFailed, AuthenticationRequired, Unavailable, Failed }
 
 data class DynamicPublishingUiState(
     val relayPostId: Int? = null,
@@ -178,6 +178,10 @@ class DynamicPublishingViewModel(
     fun submit() {
         if (!editable || !canPublish) return
         val snapshot = state.value
+        if (!DynamicContentRules.isWithinLimit(snapshot.editor.text)) {
+            mutableState.update { it.copy(error = DynamicPublishingError.ContentTooLong) }
+            return
+        }
         val prepared = snapshot.editor.preparePublishingContent()
         if (snapshot.relayPostId == null && prepared.html.isBlank() && snapshot.images.isEmpty()) {
             mutableState.update { it.copy(error = DynamicPublishingError.ContentRequired) }

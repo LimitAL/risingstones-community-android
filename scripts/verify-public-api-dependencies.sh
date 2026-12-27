@@ -36,7 +36,7 @@ require_api_dependency auth-webview 'project(":network")'
 require_api_dependency forum-domain 'project(":core")'
 require_api_dependency forum-domain "libs.kotlinx.coroutines.core"
 
-features=(account forum glamour personal-data recruitment dynamic message profile guild)
+features=(account forum glamour personal-data recruitment dynamic message profile guild adventure-review)
 for feature in "${features[@]}"; do
   data_module="$feature-data"
   presentation_module="$feature-presentation"
@@ -58,6 +58,16 @@ for feature in "${features[@]}"; do
   require_api_dependency "$ui_module" "project(\":$feature-presentation\")"
   require_api_dependency "$ui_module" "platform(libs.androidx.compose.bom)"
   require_api_dependency "$ui_module" "libs.androidx.compose.ui"
+done
+
+# Domain+data-only public feature modules.
+domain_data_features=(settings safety)
+for feature in "${domain_data_features[@]}"; do
+  data_module="$feature-data"
+  require_api_dependency "$data_module" "project(\":$feature-domain\")"
+  require_api_dependency "$data_module" 'project(":core")'
+  require_api_dependency "$data_module" 'project(":network")'
+  require_api_dependency "$data_module" "libs.kotlinx.serialization.json"
 done
 
 # The optional login screen exposes the WebView session provider and Compose Modifier.

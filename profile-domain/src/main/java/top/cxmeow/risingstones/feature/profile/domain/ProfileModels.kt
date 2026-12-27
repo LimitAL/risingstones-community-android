@@ -13,7 +13,66 @@ enum class ProfileFactKind {
 }
 data class ProfileFact(val kind: ProfileFactKind, val visibility: ProfileVisibility, val value: String?)
 data class ProfileCareer(val name: String, val level: Int)
-data class ProfileAchievement(val id: String, val name: String, val description: String, val achievedAt: String?)
+data class ProfileAchievement @JvmOverloads constructor(
+    val id: String,
+    val name: String,
+    val description: String,
+    val achievedAt: String?,
+    val typeId: String? = null,
+    val typeName: String? = null,
+) {
+    val isUltimateClear: Boolean get() = typeId == ULTIMATE_TYPE_ID
+
+    fun copy(
+        id: String,
+        name: String,
+        description: String,
+        achievedAt: String?,
+    ): ProfileAchievement =
+        ProfileAchievement(id, name, description, achievedAt, typeId, typeName)
+
+    companion object {
+        const val ULTIMATE_TYPE_ID: String = "1"
+
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: ProfileAchievement,
+            id: String?,
+            name: String?,
+            description: String?,
+            achievedAt: String?,
+            mask: Int,
+            marker: Any?,
+        ): ProfileAchievement = source.copy(
+            id = if (mask and 1 != 0) source.id else requireNotNull(id),
+            name = if (mask and 2 != 0) source.name else requireNotNull(name),
+            description = if (mask and 4 != 0) source.description else requireNotNull(description),
+            achievedAt = if (mask and 8 != 0) source.achievedAt else achievedAt,
+        )
+    }
+}
+
+/** Cumulative play time text from Rising Stones (`517天1小时27分钟`), parsed into numeric components when possible. */
+data class RisingStonesPlayTime(val text: String) {
+    val days: Int? = numberBefore("天", text)
+    val hours: Int? = numberBefore("小时", text)
+    val minutes: Int? = numberBefore("分", text)
+    val isParsed: Boolean get() = days != null || hours != null || minutes != null
+
+    companion object {
+        private fun numberBefore(unit: String, text: String): Int? {
+            val unitIndex = text.indexOf(unit)
+            if (unitIndex < 0) return null
+            var start = unitIndex
+            while (start > 0 && text[start - 1].isDigit()) {
+                start--
+            }
+            if (start == unitIndex) return null
+            return text.substring(start, unitIndex).toIntOrNull()
+        }
+    }
+}
 data class CommunityProfile(
     val uuid: String,
     val name: String,
@@ -90,8 +149,43 @@ sealed class ProfileException(message: String) : Exception(message) {
 }
 
 /** Explicit official fc_id only. Missing/private IDs never imply that this user has no guild. */
-data class ProfileGuildReference(val id: String, val name: String?) {
-    init { require(id.isNotEmpty() && id.all { it in '0'..'9' } && id.any { it != '0' }) }
+data class ProfileGuildReference @JvmOverloads constructor(
+    val id: String,
+    val name: String?,
+    val tag: String? = null,
+) {
+    init {
+        val trimmed = id.trim()
+        require(trimmed.isNotEmpty() && trimmed != "-" && !trimmed.all { it == '*' })
+    }
+
+    val displayName: String?
+        get() = formatGuildDisplayName(name, tag)
+
+    fun copy(id: String, name: String?): ProfileGuildReference =
+        ProfileGuildReference(id, name, tag)
+
+    companion object {
+        @JvmStatic
+        @Suppress("UNUSED_PARAMETER")
+        fun `copy$default`(
+            source: ProfileGuildReference,
+            id: String?,
+            name: String?,
+            mask: Int,
+            marker: Any?,
+        ): ProfileGuildReference = source.copy(
+            id = if (mask and 1 != 0) source.id else requireNotNull(id),
+            name = if (mask and 2 != 0) source.name else name,
+        )
+
+        fun formatGuildDisplayName(guildName: String?, guildTag: String?): String? = when {
+            guildName != null && guildTag != null -> "$guildName «$guildTag»"
+            guildName != null -> guildName
+            guildTag != null -> "«$guildTag»"
+            else -> null
+        }
+    }
 }
 /** Additive read projection preserves CommunityProfile's published constructors and copy ABI. */
 data class ProfileGuildSnapshot(val profile: CommunityProfile, val guild: ProfileGuildReference?)

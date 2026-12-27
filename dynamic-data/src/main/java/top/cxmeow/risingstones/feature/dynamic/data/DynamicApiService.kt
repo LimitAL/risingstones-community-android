@@ -3,11 +3,13 @@ package top.cxmeow.risingstones.feature.dynamic.data
 import java.net.URI
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import top.cxmeow.risingstones.core.auth.*
+import top.cxmeow.risingstones.core.community.RisingStonesSpoilerText
 import top.cxmeow.risingstones.feature.dynamic.domain.*
 import top.cxmeow.risingstones.network.*
 
@@ -94,7 +96,10 @@ class DynamicApiService(
 
     override suspend fun fetchComments(id: Int, query: DynamicListQuery): DynamicPage<DynamicComment> {
         require(id > 0)
-        return get("dynamicCommentDetail", listOf(q("id", id)) + query.parameters()).page(query, ::comment)
+        return get(
+            "dynamicCommentDetail",
+            listOf(q("id", id), q("order", "hottest"), q("onlyLandlord", 0)) + query.parameters(),
+        ).page(query, ::comment)
     }
 
     override suspend fun fetchReplies(rootParentId: Int, query: DynamicListQuery): DynamicPage<DynamicComment> {
@@ -138,26 +143,32 @@ internal suspend fun readDynamicPayload(
         RisingStonesHeaderSink { name, value -> headers[name] = value },
     )
     val response = try {
-        client.execute(RisingStonesApiRequest(path, query = parameters, headers = headers))
+        client.execute(RisingStonesApiRequest(path, query = parameters.withTempSuid(), headers = headers))
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        val httpFailure = generateSequence<Throwable>(error) { it.cause }
-            .filterIsInstance<RisingStonesHttpException.ServerResponse>().firstOrNull()
-        if (httpFailure?.statusCode in listOf(401, 403)) throw DynamicException.AuthenticationRequired
+        if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ||
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+        ) {
+            throw DynamicException.AuthenticationRequired
+        }
         throw DynamicException.Network
     }
-    if (response.statusCode in listOf(401, 403)) throw DynamicException.AuthenticationRequired
+    if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
+        throw DynamicException.AuthenticationRequired
+    }
     if (response.statusCode !in 200..299) throw DynamicException.Network
     val envelope = try {
         json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
     } catch (_: IllegalArgumentException) { null } ?: throw DynamicException.InvalidResponse
     val code = envelope.number("code")
-    if (RisingStonesResponsePolicy.accepts(code)) {
+    if (RisingStonesResponsePolicy.isStrictSuccess(code)) {
         return envelope["data"] as? JsonObject ?: throw DynamicException.InvalidResponse
     }
-    when (code) {
-        10001, 10403, 10105 -> throw DynamicException.AuthenticationRequired
+    when {
+        RisingStonesIdentityConflictDetector.isIdentityConflict(envelope) ||
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope) ->
+            throw DynamicException.AuthenticationRequired
         else -> throw DynamicException.Business(code)
     }
 }
@@ -182,23 +193,130 @@ internal fun <T> JsonObject.page(query: DynamicListQuery, map: (JsonObject) -> T
 internal fun entry(value: JsonObject): DynamicEntry? {
     val origin = DynamicOrigin.entries.firstOrNull { it.wireValue == value.number("from") } ?: DynamicOrigin.Unknown
     val source = value["from_info"] as? JsonObject
-    val reference = if (origin == DynamicOrigin.Original || source == null) null else DynamicReference(
-        origin, value.text("from_id").orEmpty(), source.text("title").orEmpty(),
-        source.text("desc") ?: source.text("content_pre").orEmpty(),
-        imageUrls(source.text("main_image"), source.text("images"), source.text("cover_pic"), source.text("pic_url")),
+    val reference = if (origin == DynamicOrigin.Original || source == null) null else buildReference(value, origin, source)
+    val publishedAt = (value.text("mask_time").nonBlank() ?: value.text("created_at").nonBlank()).date()
+    return DynamicEntry(
+        id = value.number("id")?.takeIf { it > 0 } ?: return null,
+        author = value.author(),
+        contentHtml = value.text("mask_content").orEmpty(),
+        imageUrls = imageUrls(value.text("pic_url")),
+        createdAt = publishedAt,
+        commentCount = value.number("comment_count") ?: 0,
+        likeCount = value.number("like_count") ?: 0,
+        isLiked = value.number("is_like") == 1,
+        reference = reference,
+        sourceLikeFacts = DynamicSourceLikeFacts(
+            when (value.text("is_like")) { "0" -> false; "1" -> true; else -> null },
+            value.text("like_count")?.toLongOrNull()?.takeIf { it >= 0 },
+        ),
+        isMine = value.number("is_mine") == 1,
+        ipLocation = value.text("ip_location").nonBlank(),
+        isSpoiler = value.number("is_spoiler") == 1,
     )
-    return DynamicEntry(value.number("id")?.takeIf { it > 0 } ?: return null,
-        value.author(), value.text("mask_content").orEmpty(), imageUrls(value.text("pic_url")),
-        value.text("created_at").date(), value.number("comment_count") ?: 0, value.number("like_count") ?: 0,
-        value.number("is_like") == 1, reference,
-        DynamicSourceLikeFacts(when (value.text("is_like")) { "0" -> false; "1" -> true; else -> null },
-            value.text("like_count")?.toLongOrNull()?.takeIf { it >= 0 }))
 }
 
+private fun buildReference(
+    entry: JsonObject,
+    origin: DynamicOrigin,
+    source: JsonObject,
+): DynamicReference? {
+    if (origin == DynamicOrigin.AdventureReview) {
+        val itemId = source.text("item_id").nonBlank() ?: return null
+        val itemTitle = source.text("item_title").nonBlank() ?: return null
+        val reviewCommentId = source.text("review_comment_id").nonBlank() ?: entry.text("from_id").nonBlank()
+        val stars = source.number("score")?.takeIf { it in 1..10 }?.let { it / 2.0 }
+        val summary = source.text("mask_content")?.let(::plainHtmlSummary).orEmpty()
+        return DynamicReference(
+            origin = DynamicOrigin.AdventureReview,
+            id = itemId,
+            title = itemTitle,
+            description = summary,
+            imageUrls = imageUrls(source.text("main_pic")),
+            section = source.text("sub_title").nonBlank(),
+            reviewCommentId = reviewCommentId,
+            stars = stars,
+        )
+    }
+    val postsId = source.text("posts_id").nonBlank()
+    val fallbackId = source.text("id").nonBlank() ?: entry.text("from_id").nonBlank().orEmpty()
+    val resolvedId = postsId ?: fallbackId
+    val title = source.text("title").nonBlank()
+        ?: source.text("fb_name").nonBlank()
+        ?: source.text("guild_name").nonBlank()
+        ?: source.text("rp_name").nonBlank()
+        ?: ""
+    val dutySummary = listOfNotNull(
+        source.text("fb_type").nonBlank(),
+        source.text("team_composition").nonBlank(),
+    ).joinToString(" · ").takeIf { it.isNotEmpty() }
+    val detailSummary = source.text("detail_mask")?.let(::plainHtmlSummary)?.takeIf { it.isNotEmpty() }
+    val description = source.text("desc").nonBlank()
+        ?: source.text("content_pre").nonBlank()
+        ?: dutySummary
+        ?: source.text("profile").nonBlank()
+        ?: detailSummary.orEmpty()
+    val labels = buildReferenceLabels(source)
+    val section = when (origin) {
+        DynamicOrigin.Post, DynamicOrigin.Guide -> listOfNotNull(
+            source.text("part_parent_name").nonBlank(),
+            source.text("part_name").nonBlank(),
+        ).joinToString(" · ").takeIf { it.isNotEmpty() }
+        DynamicOrigin.BeginnerRecruitment -> source.text("identity").nonBlank()
+        DynamicOrigin.OtherRecruitment -> source.text("category_name").nonBlank()
+        DynamicOrigin.DutyRecruitment, DynamicOrigin.GuildRecruitment, DynamicOrigin.RolePlayRecruitment ->
+            labels.joinToString(" · ").takeIf { it.isNotEmpty() }
+        else -> null
+    }
+    return DynamicReference(
+        origin = origin,
+        id = resolvedId,
+        title = title,
+        description = description,
+        imageUrls = imageUrls(
+            source.text("main_image"),
+            source.text("images"),
+            source.text("cover_pic"),
+            source.text("pic_url"),
+        ),
+        section = section,
+        labels = labels,
+        likeCount = source.number("likes") ?: source.number("like_count"),
+        favoriteCount = source.number("favorites") ?: source.number("star_count"),
+        commentCount = source.number("comment_count"),
+        responseCount = source.number("response_num"),
+    )
+}
+
+private fun buildReferenceLabels(source: JsonObject): List<String> {
+    val official = (source["labelInfo"] as? JsonArray).orEmpty().mapNotNull { elem ->
+        (elem as? JsonObject)?.text("name").nonBlank()
+    }
+    val custom = source.text("custom_label").orEmpty()
+        .split(',', '，')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+    return official + custom
+}
+
+private fun plainHtmlSummary(html: String): String =
+    RisingStonesSpoilerText.maskSpoilerPlainText(html)
+        .split(Regex("""\s+"""))
+        .filter(String::isNotEmpty)
+        .joinToString(" ")
+
 internal fun comment(value: JsonObject): DynamicComment? = DynamicComment(
-    value.number("id")?.takeIf { it > 0 } ?: return null, value.author(), value.text("mask_content").orEmpty(),
-    imageUrls(value.text("comment_pic")), value.text("created_at").date(), value.text("to_cname"),
-    value.number("like_count") ?: 0, value.number("children_count") ?: 0,
+    id = value.number("id")?.takeIf { it > 0 } ?: return null,
+    author = value.author(),
+    contentHtml = value.text("mask_content").orEmpty(),
+    imageUrls = imageUrls(value.text("comment_pic")),
+    createdAt = value.text("created_at").date(),
+    replyToName = value.text("to_cname"),
+    likeCount = value.number("like_count") ?: 0,
+    childCount = value.number("children_count") ?: 0,
+    isLiked = value.number("is_like") == 1,
+    isPostAuthor = value.number("is_dynamic_author") == 1 || value.number("is_posts_author") == 1,
+    isMine = value.number("is_mine") == 1,
+    ipLocation = value.text("ip_location").nonBlank(),
 )
 
 private fun JsonObject.author() = DynamicAuthor(text("uuid").orEmpty(), text("character_name").orEmpty(),
@@ -206,18 +324,20 @@ private fun JsonObject.author() = DynamicAuthor(text("uuid").orEmpty(), text("ch
 
 private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 internal fun JsonObject.number(key: String): Int? = text(key)?.toIntOrNull()
+private fun String?.nonBlank(): String? = this?.trim()?.takeIf(String::isNotEmpty)
 
 private fun String?.date(): Instant? = this?.let { text ->
-    runCatching { Instant.parse(text) }.getOrNull() ?: runCatching {
-        LocalDateTime.parse(text, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
-            .atZone(ZoneId.of("Asia/Shanghai")).toInstant()
-    }.getOrNull()
+    runCatching { Instant.parse(text) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
+        ?: runCatching {
+            LocalDateTime.parse(text, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                .atZone(ZoneId.of("Asia/Shanghai")).toInstant()
+        }.getOrNull()
 }
 
 private fun imageUrls(vararg values: String?): List<String> = values.filterNotNull().flatMap { it.split(',') }
     .map(String::trim).filter { url ->
-        val uri = runCatching { URI(url) }.getOrNull()
-        uri?.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
-            uri.host?.lowercase() in setOf("ff14risingstones.gcloud.com.cn", "ff14risingstones.web.sdo.com",
-                "ff14-eo.web.sdo.com", "static.web.sdo.com")
+        val uri = runCatching { URI(url) }.getOrNull() ?: return@filter false
+        val scheme = uri.scheme?.lowercase()
+        (scheme == "http" || scheme == "https") && uri.userInfo == null && !uri.host.isNullOrBlank()
     }.distinct()

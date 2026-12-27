@@ -1,7 +1,5 @@
 package top.cxmeow.risingstones.feature.dynamic.data
 
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -11,8 +9,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import top.cxmeow.risingstones.core.auth.*
 import top.cxmeow.risingstones.feature.dynamic.domain.*
 import top.cxmeow.risingstones.network.*
@@ -101,7 +101,12 @@ internal class DynamicActionApiDelegate(
         val official = scope.officialFor(sessionProvider)
         return observedComments(
             official,
-            readObject(official, DynamicPath + "dynamicCommentDetail", listOf(q("id", dynamicId)) + query.parameters()),
+            readObject(
+                official,
+                DynamicPath + "dynamicCommentDetail",
+                listOf(q("id", dynamicId), q("order", "hottest"), q("onlyLandlord", 0)) +
+                    query.parameters(),
+            ),
             query,
         )
     }
@@ -170,9 +175,10 @@ internal class DynamicActionApiDelegate(
             scope.officialFor(sessionProvider), DynamicPath + "create", RisingStonesHttpMethod.Post,
             mentionFields(draft.mentions) + listOf(
                 "content" to draft.contentHtml, "scope" to draft.visibility.wireValue.toString(),
-                "pic_url" to "", "tempsuid" to java.util.UUID.randomUUID().toString()),
-            acceptedCodes = setOf(10000),
-            query = listOf(q("tempsuid", java.util.UUID.randomUUID().toString())),
+                "is_spoiler" to draft.isSpoiler.spoilerFlag(),
+                "pic_url" to "", RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid()),
+            acceptedCodes = setOf(RisingStonesResponsePolicy.SuccessCode),
+            query = listOf(q(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
         ) { value -> entry(value as? JsonObject ?: throw DynamicException.InvalidResponse)
             ?: throw DynamicException.InvalidResponse }
     }
@@ -182,8 +188,10 @@ internal class DynamicActionApiDelegate(
         val urls=draft.images.map{it.boundTo(scope,DynamicImagePurpose.Publishing).url}
         return write(scope.officialFor(sessionProvider),DynamicPath+"create",RisingStonesHttpMethod.Post,
             mentionFields(draft.mentions)+listOf("content" to draft.contentHtml,"scope" to draft.visibility.wireValue.toString(),
-                "pic_url" to urls.joinToString(","),"tempsuid" to java.util.UUID.randomUUID().toString()),
-            acceptedCodes=setOf(10000),query=listOf(q("tempsuid",java.util.UUID.randomUUID().toString()))) {
+                "is_spoiler" to draft.isSpoiler.spoilerFlag(),
+                "pic_url" to urls.joinToString(","),RisingStonesTempSuid.ParameterName to RisingStonesTempSuid.newTempSuid()),
+            acceptedCodes=setOf(RisingStonesResponsePolicy.SuccessCode),
+            query=listOf(q(RisingStonesTempSuid.ParameterName,RisingStonesTempSuid.newTempSuid()))) {
             entry(it as? JsonObject ?: throw DynamicException.InvalidResponse) ?: throw DynamicException.InvalidResponse
         }
     }
@@ -199,6 +207,7 @@ internal class DynamicActionApiDelegate(
             mentionFields(draft.mentions) + listOf(
                 "content" to draft.contentHtml,
                 "scope" to draft.visibility.wireValue.toString(),
+                "is_spoiler" to draft.isSpoiler.spoilerFlag(),
                 "pic_url" to imageUrls.joinToString(","),
             ),
         ) { Unit }
@@ -232,22 +241,20 @@ internal class DynamicActionApiDelegate(
 
     suspend fun deleteOwnComment(scope: DynamicActionScope, commentId: Int) {
         requireEligible(commentEligibility(scope, commentId).deleteOwnComment)
-        write(
+        deleteJson(
             scope.officialFor(sessionProvider),
             DynamicPath + "deleteComment",
-            RisingStonesHttpMethod.Delete,
-            listOf("comment_id" to commentId.toString()),
-        ) { Unit }
+            buildJsonObject { put("comment_id", commentId) },
+        )
     }
 
     suspend fun deleteOwnDynamic(scope: DynamicActionScope, dynamicId: Int) {
         requireEligible(entryEligibility(scope, dynamicId).deleteOwnDynamic)
-        write(
+        deleteJson(
             scope.officialFor(sessionProvider),
             DynamicPath + "deleteDynamic",
-            RisingStonesHttpMethod.Delete,
-            listOf("dynamic_id" to dynamicId.toString()),
-        ) { Unit }
+            buildJsonObject { put("dynamic_id", dynamicId) },
+        )
     }
 
     private suspend fun identity(scope: OfficialDynamicActionScope): String? {
@@ -303,18 +310,21 @@ internal class DynamicActionApiDelegate(
         try {
             scope.delegate.authorizer.authorize(context, RisingStonesHeaderSink { name, value -> headers[name] = value })
             val response = try {
-                client.execute(RisingStonesApiRequest(path, query = query, headers = headers))
+                client.execute(RisingStonesApiRequest(path, query = query.withTempSuid(), headers = headers))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (error.serverStatus() in setOf(401, 403)) {
+                if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                    throw DynamicException.IdentityConflict
+                }
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
                     refreshAfterAuthenticationFailure()
                     throw DynamicException.AuthenticationRequired
                 }
                 throw DynamicException.Network
             }
             scope.requireCurrent()
-            if (response.statusCode == 401 || response.statusCode == 403) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
                 refreshAfterAuthenticationFailure()
                 throw DynamicException.AuthenticationRequired
             }
@@ -325,12 +335,14 @@ internal class DynamicActionApiDelegate(
                 null
             } ?: throw DynamicException.InvalidResponse
             val code = envelope.strictInt("code") ?: throw DynamicException.InvalidResponse
-            if (code == 10105) throw DynamicException.IdentityConflict
-            if (code in AuthenticationFailureCodes) {
+            if (RisingStonesIdentityConflictDetector.isIdentityConflict(code)) {
+                throw DynamicException.IdentityConflict
+            }
+            if (RisingStonesAuthFailureDetector.isAuthenticationFailure(code, envelope.stringOrNull("msg"))) {
                 refreshAfterAuthenticationFailure()
                 throw DynamicException.AuthenticationRequired
             }
-            if (code !in setOf(10000, 10002)) throw DynamicException.Business(code)
+            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw DynamicException.Business(code)
             return envelope["data"] as? JsonObject ?: throw DynamicException.InvalidResponse
         } catch (error: CancellationException) {
             throw error
@@ -342,13 +354,71 @@ internal class DynamicActionApiDelegate(
         }
     }
 
+    private suspend fun deleteJson(
+        scope: OfficialDynamicActionScope,
+        path: String,
+        body: JsonObject,
+    ) {
+        executeWrite(
+            scope = scope,
+            path = path,
+            acceptedCodes = setOf(RisingStonesResponsePolicy.SuccessCode),
+            buildRequest = { headers ->
+                RisingStonesApiRequest.jsonDelete(
+                    path = path,
+                    body = body,
+                    query = listOf(q(RisingStonesTempSuid.ParameterName, RisingStonesTempSuid.newTempSuid())),
+                    headers = headers,
+                    json = json,
+                )
+            },
+            validate = { Unit },
+        )
+    }
+
     private suspend fun <T> write(
         scope: OfficialDynamicActionScope,
         path: String,
         method: RisingStonesHttpMethod,
         fields: List<Pair<String, String>>,
-        acceptedCodes: Set<Int> = setOf(10000, 10002),
+        acceptedCodes: Set<Int> = setOf(RisingStonesResponsePolicy.SuccessCode),
         query: List<RisingStonesApiQueryItem> = emptyList(),
+        validate: (JsonElement?) -> T,
+    ): T {
+        val requestQuery = query.withTempSuid()
+        val requestFields = if (method == RisingStonesHttpMethod.Post) fields.withTempSuidField() else fields
+        return executeWrite(
+            scope = scope,
+            path = path,
+            acceptedCodes = acceptedCodes,
+            buildRequest = { headers ->
+                if (method == RisingStonesHttpMethod.Post) {
+                    RisingStonesApiRequest.formPost(
+                        path = path,
+                        query = requestQuery,
+                        fields = requestFields,
+                        headers = headers,
+                    )
+                } else {
+                    RisingStonesApiRequest(
+                        path = path,
+                        query = requestQuery,
+                        method = method,
+                        headers = headers,
+                        body = RisingStonesFormEncoding.encodeBody(requestFields),
+                        contentType = RisingStonesFormEncoding.FormUrlEncodedContentType,
+                    )
+                }
+            },
+            validate = validate,
+        )
+    }
+
+    private suspend fun <T> executeWrite(
+        scope: OfficialDynamicActionScope,
+        path: String,
+        acceptedCodes: Set<Int>,
+        buildRequest: (Map<String, String>) -> RisingStonesApiRequest,
         validate: (JsonElement?) -> T,
     ): T {
         currentCoroutineContext().ensureActive()
@@ -373,27 +443,21 @@ internal class DynamicActionApiDelegate(
             }
             if (!guard.isCurrent()) throw DynamicException.AuthenticationRequired
             val response = try {
-                client.execute(
-                    RisingStonesApiRequest(
-                        path = path,
-                        query = query,
-                        method = method,
-                        headers = headers,
-                        body = fields.formBody(),
-                        contentType = FormContentType,
-                    ),
-                )
+                client.execute(buildRequest(headers))
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (error.serverStatus() in setOf(401, 403)) {
+                if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json)) {
+                    throw DynamicException.IdentityConflict
+                }
+                if (RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)) {
                     refreshAfterAuthenticationFailure()
                     throw DynamicException.AuthenticationRequired
                 }
                 throw DynamicException.Network
             }
             if (!guard.isCurrent()) throw DynamicException.AuthenticationRequired
-            if (response.statusCode == 401 || response.statusCode == 403) {
+            if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
                 refreshAfterAuthenticationFailure()
                 throw DynamicException.AuthenticationRequired
             }
@@ -403,8 +467,9 @@ internal class DynamicActionApiDelegate(
             } catch (_: IllegalArgumentException) { null } ?: throw DynamicException.InvalidResponse
             val code = envelope.strictInt("code") ?: throw DynamicException.InvalidResponse
             when {
-                code == 10105 -> throw DynamicException.IdentityConflict
-                code in AuthenticationFailureCodes -> {
+                RisingStonesIdentityConflictDetector.isIdentityConflict(code) ->
+                    throw DynamicException.IdentityConflict
+                RisingStonesAuthFailureDetector.isAuthenticationFailure(code, envelope.stringOrNull("msg")) -> {
                     refreshAfterAuthenticationFailure()
                     throw DynamicException.AuthenticationRequired
                 }
@@ -476,12 +541,10 @@ private fun relation(left: String?, right: String?): DynamicActionEligibility = 
     else -> DynamicActionEligibility.Ineligible
 }
 
-private fun List<Pair<String, String>>.formBody(): ByteArray = joinToString("&") { (name, value) ->
-    "${name.formEncode()}=${value.formEncode()}"
-}.encodeToByteArray()
+private fun Boolean.spoilerFlag(): String = if (this) "1" else "0"
 
-private fun String.formEncode(): String = URLEncoder.encode(this, StandardCharsets.UTF_8.name())
-    .replace("+", "%20")
+private fun JsonObject.stringOrNull(name: String): String? =
+    (this[name] as? JsonPrimitive)?.contentOrNull
 
 private fun JsonObject.strictInt(name: String): Int? {
     val primitive = this[name] as? JsonPrimitive ?: return null
@@ -504,13 +567,5 @@ private fun JsonObject.mentionIdentity(name: String): String? =
     (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         ?.takeIf { it.isNotBlank() && it == it.trim() && '#' !in it && it.none(Char::isISOControl) }
 
-private fun Throwable.serverStatus(): Int? = generateSequence(this) { it.cause }
-    .take(8)
-    .filterIsInstance<RisingStonesHttpException.ServerResponse>()
-    .firstOrNull()
-    ?.statusCode
-
 private const val DynamicPath = "api/home/dynamic/"
-private const val FormContentType = "application/x-www-form-urlencoded; charset=utf-8"
 private const val DefaultRelayContent = "分享了内容："
-private val AuthenticationFailureCodes = setOf(401, 403, 10001, 10003, 10004, 10005, 10403)

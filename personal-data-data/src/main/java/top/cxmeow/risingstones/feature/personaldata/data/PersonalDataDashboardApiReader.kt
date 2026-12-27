@@ -1,5 +1,6 @@
 package top.cxmeow.risingstones.feature.personaldata.data
 
+import java.math.BigDecimal
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
@@ -33,10 +34,16 @@ internal class PersonalDataDashboardApiReader(
         PersonalDataDashboardSectionKind.OceanFishing -> PersonalDataDashboardData.OceanFishing(
             mappedRows("fishSea6") { PersonalDataOceanRoute(it.requiredId("territory_type"),
                 it["max_sea_score"].count(), it["sea_times"].count()) })
-        PersonalDataDashboardSectionKind.GlamourSummary -> PersonalDataDashboardData.GlamourSummary(
-            rows("getDressTotal7").firstOrNull()?.let { GlamourOverview(
-                it["washing_num"].count(), it["color_times"].count(), it["vanity_times"].count(),
-            ) })
+        PersonalDataDashboardSectionKind.GlamourSummary -> {
+            val summaryRows = rows("getDressTotal7")
+            PersonalDataDashboardData.GlamourSummary(
+                if (summaryRows.isEmpty()) null else GlamourOverview(
+                    summaryRows.sumCounts("washing_num"),
+                    summaryRows.sumCounts("color_times"),
+                    summaryRows.sumCounts("vanity_times"),
+                ),
+            )
+        }
         PersonalDataDashboardSectionKind.Races -> PersonalDataDashboardData.Races(
             mappedRows("getDressRace1") { PersonalDataRankedRace(personalDataRaceUsage(it), it["rate_rn"].count()) })
         PersonalDataDashboardSectionKind.Stains -> PersonalDataDashboardData.Stains(
@@ -48,9 +55,17 @@ internal class PersonalDataDashboardApiReader(
         PersonalDataDashboardSectionKind.Vanity -> PersonalDataDashboardData.Vanity(
             mappedRows("getDressVanity4", ::vanity))
         PersonalDataDashboardSectionKind.Sets -> PersonalDataDashboardData.Sets(reading.glamourSetRecords())
-        PersonalDataDashboardSectionKind.SavageSummary -> PersonalDataDashboardData.SavageSummary(
-            rows("getLingShiTotal").firstOrNull()?.let { SavageOverview(it["territory_num"].count(),
-                it["enter_num"].count(), it["finish_times"].count(), it["elapsed_time"].nonNegativeNumber()) })
+        PersonalDataDashboardSectionKind.SavageSummary -> {
+            val summaryRows = rows("getLingShiTotal")
+            PersonalDataDashboardData.SavageSummary(
+                if (summaryRows.isEmpty()) null else SavageOverview(
+                    summaryRows.sumCounts("territory_num"),
+                    summaryRows.sumCounts("enter_num"),
+                    summaryRows.sumCounts("finish_times"),
+                    summaryRows.sumNonNegativeNumbers("elapsed_time"),
+                ),
+            )
+        }
         PersonalDataDashboardSectionKind.SavageRaids -> PersonalDataDashboardData.SavageRaids(
             mappedRows("getLingShi") { PersonalDataSavageClear(it.requiredId("territory_type"),
                 it["log_time"].date(), when (it["no_limit"].count()) { 0L -> false; 1L -> true; else -> null },
@@ -94,7 +109,32 @@ private fun JsonElement?.count(): Long? = try {
 } catch (_: ArithmeticException) { null }
 private fun JsonElement?.nonNegativeNumber(): Double? = numberText()?.toBigDecimalOrNull()?.toDouble()
     ?.takeIf { it.isFinite() && it >= 0.0 }
-private fun JsonElement?.fraction() = nonNegativeNumber()?.takeIf { it <= 1.0 }
+private fun JsonElement?.fraction(): Double? {
+    val decimal = numberText()?.toBigDecimalOrNull()?.takeIf {
+        it.signum() >= 0 && it <= BigDecimal.valueOf(100)
+    } ?: return null
+    val normalized = if (decimal > BigDecimal.ONE) decimal.movePointLeft(2) else decimal
+    return normalized.toDouble().takeIf { it.isFinite() && it in 0.0..1.0 }
+}
+private fun List<JsonObject>.sumCounts(key: String): Long? {
+    val values = mapNotNull { it[key].count() }
+    if (values.isEmpty()) return null
+    val sum = values.fold(BigDecimal.ZERO) { acc, item -> acc.add(BigDecimal.valueOf(item)) }
+    return try {
+        sum.longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    }
+}
+private fun List<JsonObject>.sumNonNegativeNumbers(key: String): Double? {
+    val values = mapNotNull { row ->
+        val raw = row[key].numberText() ?: return@mapNotNull null
+        val decimal = raw.toBigDecimalOrNull()?.takeIf { it.signum() >= 0 } ?: return@mapNotNull null
+        decimal.takeIf { it.toDouble().isFinite() }
+    }
+    if (values.isEmpty()) return null
+    return values.fold(BigDecimal.ZERO, BigDecimal::add).toDouble().takeIf(Double::isFinite)
+}
 private fun JsonElement?.id(allowZero: Boolean = false): Int? = numberText()
     ?.takeIf { it.isNotEmpty() && it.all { character -> character in '0'..'9' } }
     ?.toIntOrNull()?.takeIf { it >= if (allowZero) 0 else 1 }

@@ -35,7 +35,7 @@ class GuildMemberOptionalGroupsTest {
   val empty=service("""{"registered":[],"unRegister":[]}""").members(GuildId("123"))
   assertNull(missing.sourceRows!!.registered);assertEquals(0,empty.sourceRows!!.registered);assertFalse(missing==empty)
   val rows=service("""{"registered":[{"uuid":"mock"},{"uuid":"mock"}]}""").members(GuildId("123"))
-  assertEquals(2,rows.sourceRows!!.registered);assertNull(rows.sourceRows!!.unregistered);assertEquals(2,rows.registered.size)
+  assertEquals(2,rows.sourceRows!!.registered);assertNull(rows.sourceRows!!.unregistered);assertEquals(1,rows.registered.size)
   assertEquals(rows.sourceRows,rows.copy(emptyList(),emptyList()).sourceRows)
   assertEquals(rows,top.cxmeow.risingstones.feature.guild.domain.GuildMembers.`copy$default`(rows,null,null,3,null))
  }

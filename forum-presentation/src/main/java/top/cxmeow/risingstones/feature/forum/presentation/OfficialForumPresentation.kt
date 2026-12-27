@@ -22,6 +22,7 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumActionEligibili
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentAuthoringService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentEmojiNumbers
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentMention
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumCommentRules
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumMentionCandidate
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumException
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumImageUploadService
@@ -46,9 +47,12 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumPostVote
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchOrder
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchQuery
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchField
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchScope
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumTextSearchService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSubCommentQuery
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSearchService
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSummary
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumVoteDraft
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumVoteSelection
 
@@ -83,11 +87,28 @@ data class OfficialForumTextSearchUiState(
     val field: OfficialForumSearchField = OfficialForumSearchField.Title,
 )
 
+/** Optional user-search state (`common/search?type=6`); old list state constructors stay unchanged. */
+data class OfficialForumUserSearchUiState(
+    val available: Boolean = false,
+    val scope: OfficialForumSearchScope = OfficialForumSearchScope.Posts,
+    val users: List<OfficialForumUserSummary> = emptyList(),
+    val status: OfficialForumLoadStatus = OfficialForumLoadStatus.Idle,
+    val page: Int = 1,
+    val total: Int = 0,
+    val isLoadingMore: Boolean = false,
+    val loadMoreFailed: Boolean = false,
+    val loadedQuery: String = "",
+)
+
 class OfficialForumListViewModel(private val service: OfficialForumService) : ViewModel() {
     private val browsingService = service as? OfficialForumBrowsingService
     private val textSearchService = service as? OfficialForumTextSearchService
+    private val userSearchService = service as? OfficialForumUserSearchService
     private val mutableSearchState = MutableStateFlow(
         OfficialForumTextSearchUiState(available = textSearchService != null),
+    )
+    private val mutableUserSearchState = MutableStateFlow(
+        OfficialForumUserSearchUiState(available = userSearchService != null),
     )
     private val mutableState = MutableStateFlow(OfficialForumListUiState())
     private val mutableBrowsingState = MutableStateFlow(
@@ -96,6 +117,9 @@ class OfficialForumListViewModel(private val service: OfficialForumService) : Vi
     private val categoryCache = mutableMapOf<OfficialForumContentKind, List<OfficialForumCategory>>()
     private var refreshJob: Job? = null
     private var pageJob: Job? = null
+    private var userSearchJob: Job? = null
+    private var userPageJob: Job? = null
+    private var userSearchGeneration = 0L
     private var generation = 0L
     private var pageTime: String? = null
     private var loadedQuery: OfficialForumListUiState? = null
@@ -104,6 +128,7 @@ class OfficialForumListViewModel(private val service: OfficialForumService) : Vi
     val state: StateFlow<OfficialForumListUiState> = mutableState.asStateFlow()
     val browsingState: StateFlow<OfficialForumBrowsingUiState> = mutableBrowsingState.asStateFlow()
     val searchState: StateFlow<OfficialForumTextSearchUiState> = mutableSearchState.asStateFlow()
+    val userSearchState: StateFlow<OfficialForumUserSearchUiState> = mutableUserSearchState.asStateFlow()
 
     fun ensureLoaded() {
         if (mutableState.value.status == OfficialForumLoadStatus.Idle) refresh()
@@ -112,6 +137,9 @@ class OfficialForumListViewModel(private val service: OfficialForumService) : Vi
     fun setContentKind(kind: OfficialForumContentKind) {
         if (mutableState.value.contentKind == kind) return
         mutableSearchState.update { it.copy(field = OfficialForumSearchField.Title) }
+        if (kind == OfficialForumContentKind.Guide) {
+            clearUserSearch(resetScope = true)
+        }
         mutableState.update {
             it.copy(contentKind = kind, selectedPartIds = emptySet(), parts = emptyList(),
                 searchText = "", loadedSearchText = "")
@@ -123,18 +151,48 @@ class OfficialForumListViewModel(private val service: OfficialForumService) : Vi
         restart(clearContent = true)
     }
 
+    fun setSearchScope(scope: OfficialForumSearchScope) {
+        if (userSearchService == null) return
+        if (scope == OfficialForumSearchScope.Users &&
+            mutableState.value.contentKind != OfficialForumContentKind.Post
+        ) return
+        if (mutableUserSearchState.value.scope == scope) return
+        mutableUserSearchState.update { it.copy(scope = scope) }
+        val normalized = mutableState.value.searchText.trim()
+        if (scope == OfficialForumSearchScope.Users) {
+            if (normalized.isNotEmpty()) {
+                runUserSearch(normalized, clearResults = true)
+            }
+        } else {
+            clearUserSearch(resetScope = false)
+            if (normalized.isNotEmpty() || mutableState.value.loadedSearchText.isNotEmpty()) {
+                restart(clearContent = true)
+            }
+        }
+    }
+
     fun setSearchText(value: String) {
         val clearSearch = value.isBlank() &&
-            (hasRequestedSearch || mutableState.value.loadedSearchText.isNotEmpty())
+            (hasRequestedSearch || mutableState.value.loadedSearchText.isNotEmpty() ||
+                mutableUserSearchState.value.loadedQuery.isNotEmpty())
         mutableState.update { it.copy(searchText = value) }
-        if (clearSearch) restart(clearContent = true)
+        if (clearSearch) {
+            if (mutableUserSearchState.value.scope == OfficialForumSearchScope.Users) {
+                clearUserSearch(resetScope = false)
+            }
+            restart(clearContent = true)
+        }
     }
 
     fun submitSearch() {
         val normalized = mutableState.value.searchText.trim()
         if (normalized.isEmpty()) return
         mutableState.update { it.copy(searchText = normalized) }
-        restart(clearContent = normalized != mutableState.value.loadedSearchText)
+        if (mutableUserSearchState.value.scope == OfficialForumSearchScope.Users) {
+            runUserSearch(normalized, clearResults = normalized != mutableUserSearchState.value.loadedQuery)
+        } else {
+            restart(clearContent = normalized != mutableState.value.loadedSearchText)
+        }
     }
 
     fun setSearchField(field: OfficialForumSearchField) {
@@ -178,8 +236,103 @@ class OfficialForumListViewModel(private val service: OfficialForumService) : Vi
         if (mutableState.value.loadedSearchText.isNotEmpty()) restart(clearContent = true)
     }
 
-    fun refresh() = restart(clearContent =
-        mutableState.value.searchText.trim() != mutableState.value.loadedSearchText)
+    fun refresh() {
+        val normalized = mutableState.value.searchText.trim()
+        if (mutableUserSearchState.value.scope == OfficialForumSearchScope.Users && normalized.isNotEmpty()) {
+            runUserSearch(normalized, clearResults = normalized != mutableUserSearchState.value.loadedQuery)
+        } else {
+            restart(clearContent = normalized != mutableState.value.loadedSearchText)
+        }
+    }
+
+    fun loadMoreUsers() {
+        val userSearch = userSearchService ?: return
+        val current = mutableUserSearchState.value
+        val query = current.loadedQuery.takeIf { it.isNotEmpty() } ?: return
+        if (current.status != OfficialForumLoadStatus.Loaded || current.isLoadingMore ||
+            current.users.size >= current.total) return
+        val reqGen = userSearchGeneration
+        mutableUserSearchState.update { it.copy(isLoadingMore = true, loadMoreFailed = false) }
+        userPageJob = viewModelScope.launch {
+            try {
+                val page = userSearch.searchUsers(query, page = current.page + 1, limit = PageSize)
+                if (userSearchGeneration != reqGen) return@launch
+                mutableUserSearchState.update { latest ->
+                    val merged = (latest.users + page.items).distinctBy { it.uuid }
+                    latest.copy(
+                        users = merged,
+                        page = page.page,
+                        total = if (page.items.size < PageSize || merged.size == latest.users.size) {
+                            merged.size
+                        } else maxOf(page.total, merged.size + 1),
+                        isLoadingMore = false,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (userSearchGeneration == reqGen) {
+                    mutableUserSearchState.update { it.copy(isLoadingMore = false, loadMoreFailed = true) }
+                }
+            }
+        }
+    }
+
+    private fun clearUserSearch(resetScope: Boolean) {
+        userSearchGeneration++
+        userSearchJob?.cancel()
+        userPageJob?.cancel()
+        mutableUserSearchState.update {
+            it.copy(
+                scope = if (resetScope) OfficialForumSearchScope.Posts else it.scope,
+                users = emptyList(),
+                status = OfficialForumLoadStatus.Idle,
+                page = 1,
+                total = 0,
+                isLoadingMore = false,
+                loadMoreFailed = false,
+                loadedQuery = "",
+            )
+        }
+    }
+
+    private fun runUserSearch(keywords: String, clearResults: Boolean) {
+        val userSearch = userSearchService ?: return
+        val reqGen = ++userSearchGeneration
+        userSearchJob?.cancel()
+        userPageJob?.cancel()
+        mutableUserSearchState.update {
+            it.copy(
+                users = if (clearResults) emptyList() else it.users,
+                status = OfficialForumLoadStatus.Loading,
+                page = if (clearResults) 1 else it.page,
+                total = if (clearResults) 0 else it.total,
+                isLoadingMore = false,
+                loadMoreFailed = false,
+            )
+        }
+        userSearchJob = viewModelScope.launch {
+            try {
+                val page = userSearch.searchUsers(keywords, page = 1, limit = PageSize)
+                if (userSearchGeneration != reqGen) return@launch
+                mutableUserSearchState.update {
+                    it.copy(
+                        users = page.items.distinctBy { user -> user.uuid },
+                        status = OfficialForumLoadStatus.Loaded,
+                        page = page.page,
+                        total = page.total,
+                        loadedQuery = keywords,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (userSearchGeneration == reqGen) {
+                    mutableUserSearchState.update { it.copy(status = OfficialForumLoadStatus.Failed) }
+                }
+            }
+        }
+    }
 
     private fun restart(clearContent: Boolean) {
         val requestGeneration = ++generation
@@ -774,7 +927,8 @@ class OfficialForumDetailViewModel(
             clearProtectedContent()
             commentError(OfficialForumInteractionError.Unavailable); return
         }
-        if ((content.isEmpty() && image == null) || !validTarget(target) || image?.bytes?.isEmpty() == true) {
+        if (!OfficialForumCommentRules.isWithinLengthLimit(text) ||
+            (content.isEmpty() && image == null) || !validTarget(target) || image?.bytes?.isEmpty() == true) {
             commentError(OfficialForumInteractionError.InvalidInput); return
         }
         if (image != null && !canAttachCommentImage) { commentError(OfficialForumInteractionError.Unavailable); return }
@@ -1004,7 +1158,7 @@ class OfficialForumDetailViewModel(
         if (a == null || b == null) a == null && b == null else a.mimeType == b.mimeType && a.bytes.contentEquals(b.bytes)
     private fun commentError(error: OfficialForumInteractionError) { mutableInteractionState.update { it.copy(commentError = error) } }
     private fun voteError(id: String, error: OfficialForumInteractionError) { mutableInteractionState.update { it.copy(voteErrors = it.voteErrors + (id to error)) } }
-    private fun currentVote(id: String) = mutableState.value.detail?.votes?.firstOrNull { it.id == id }
+    private fun currentVote(id: String) = mutableState.value.detail?.visibleVotes?.firstOrNull { it.id == id }
     private fun isVoteOpen(vote: OfficialForumPostVote): Boolean =
         !vote.hasParticipated && vote.id !in completedVotes &&
             vote.id !in mutableInteractionState.value.voteResultsAvailable &&

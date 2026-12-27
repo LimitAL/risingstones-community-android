@@ -1,6 +1,5 @@
 package top.cxmeow.risingstones.feature.recruitment.data
 
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -15,7 +14,7 @@ import top.cxmeow.risingstones.network.*
  */
 class DutyRecruitmentUnlistApiService(private val client: RisingStonesPublicApiClient,
     private val sessions: RisingStonesSessionProvider,
-    private val temporarySessionId: () -> String = { UUID.randomUUID().toString() },
+    private val temporarySessionId: () -> String = { RisingStonesTempSuid.newTempSuid() },
 ) : DutyRecruitmentUnlister {
     override suspend fun unlist(id: Int) {
         require(id > 0)
@@ -39,7 +38,10 @@ class DutyRecruitmentUnlistApiService(private val client: RisingStonesPublicApiC
                 val value=Json.parseToJsonElement(response.body.toString(Charsets.UTF_8)) as? JsonObject ?: throw DutyUnlistUnconfirmed()
                 val code=value["code"] as? JsonPrimitive ?: throw DutyUnlistUnconfirmed()
                 if(code.isString || code.intOrNull==null)throw DutyUnlistUnconfirmed()
-                if(code.intOrNull in setOf(401,403,10001,10003,10004,10005,10403))throw DutyUnlistUnconfirmed()
+                val msg=(value["msg"] as? JsonPrimitive)?.contentOrNull ?: (value["message"] as? JsonPrimitive)?.contentOrNull
+                if(RisingStonesIdentityConflictDetector.isIdentityConflict(code.intOrNull) ||
+                    RisingStonesAuthFailureDetector.isAuthenticationFailure(code.intOrNull, msg)
+                )throw DutyUnlistUnconfirmed()
                 if(code.intOrNull!=10000)throw DutyUnlistRejected("Recruitment operation refused")
                 if(!attempt.complete())throw DutyUnlistUnconfirmed()
             } finally { attempt.close() }

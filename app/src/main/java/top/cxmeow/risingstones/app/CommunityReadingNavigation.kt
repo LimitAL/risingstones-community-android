@@ -152,7 +152,7 @@ internal fun DynamicReference.destination(): CommunityDestination? {
         DynamicOrigin.GuildRecruitment -> CommunityDestination.Recruitment(id, RecruitmentBoardKind.Guild)
         DynamicOrigin.RolePlayRecruitment -> CommunityDestination.Recruitment(id, RecruitmentBoardKind.RolePlay)
         DynamicOrigin.OtherRecruitment -> CommunityDestination.Recruitment(id, RecruitmentBoardKind.Other)
-        DynamicOrigin.Original, DynamicOrigin.Unknown -> null
+        DynamicOrigin.Original, DynamicOrigin.AdventureReview, DynamicOrigin.Unknown -> null
     }
 }
 

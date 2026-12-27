@@ -83,6 +83,16 @@ class RisingStonesApiClient(
             )
         }
     }
+
+    companion object {
+        fun newTempSuid(): String = RisingStonesTempSuid.newTempSuid()
+
+        fun isIdentityConflict(code: Int?): Boolean =
+            RisingStonesIdentityConflictDetector.isIdentityConflict(code)
+
+        fun isIdentityConflict(error: Throwable): Boolean =
+            RisingStonesIdentityConflictDetector.isIdentityConflict(error)
+    }
 }
 
 object OfficialRisingStonesEndpoints {

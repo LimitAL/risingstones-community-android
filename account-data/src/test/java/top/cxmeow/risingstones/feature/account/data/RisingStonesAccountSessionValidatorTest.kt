@@ -96,6 +96,24 @@ class RisingStonesAccountSessionValidatorTest {
     }
 
     @Test
+    fun accountReadExtractsDisplayNameFromCharacterDetailArray() = runBlocking {
+        val validator = RisingStonesAccountSessionValidator(
+            baseValidator = RisingStonesSessionValidator {
+                RisingStonesSessionValidation(displayName = null, code = 10000)
+            },
+            client = RisingStonesPublicApiClient(
+                transport = ValidationTransport(
+                    """{"code":10000,"data":{"characterDetail":[{"character_name":"ArrayMeteor"}]}}""",
+                ),
+                baseUrls = listOf("https://rising.test"),
+            ),
+        )
+
+        val result = validator.validateSession(RisingStonesRequestAuthorizer { _, _ -> })
+        assertEquals("ArrayMeteor", result.displayName)
+    }
+
+    @Test
     fun sessionIsRejectedWhenAccountReadIsUnavailable() {
         val validator = RisingStonesAccountSessionValidator(
             baseValidator = RisingStonesSessionValidator {

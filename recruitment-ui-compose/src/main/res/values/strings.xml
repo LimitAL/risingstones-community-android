@@ -115,4 +115,6 @@
     <string name="recruitment_image_link">Open linked page</string>
     <string name="recruitment_open_author">View community profile</string>
     <string name="recruitment_relay_dynamic">Share as update</string>
+    <string name="recruitment_star">Favorite</string>
+    <string name="recruitment_unstar">Favorited</string>
 </resources>

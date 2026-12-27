@@ -1,0 +1,121 @@
+<resources>
+    <string name="adventure_review_title">冒險點評</string>
+    <string name="adventure_review_back">返回</string>
+    <string name="adventure_review_close">關閉</string>
+    <string name="adventure_review_retry">重試</string>
+    <string name="adventure_review_refresh">重新整理</string>
+    <string name="adventure_review_load_more">載入更多</string>
+    <string name="adventure_review_loading">正在載入</string>
+    <string name="adventure_review_loading_more">正在載入更多</string>
+    <string name="adventure_review_load_error">載入失敗</string>
+    <string name="adventure_review_refresh_failed">重新整理失敗</string>
+    <string name="adventure_review_load_more_failed">沒能載入更多</string>
+    <string name="adventure_review_end">已經到底了</string>
+    <string name="adventure_review_home_empty">暫時沒有內容</string>
+
+    <string name="adventure_review_search_prompt">搜尋副本、時裝、坐騎、表情</string>
+    <string name="adventure_review_search_clear">清除</string>
+    <string name="adventure_review_search_empty">沒有找到</string>
+    <string name="adventure_review_search_empty_description">換個關鍵字試試。</string>
+    <string name="adventure_review_search_error">搜尋失敗</string>
+
+    <string name="adventure_review_category_title">榜單</string>
+    <string name="adventure_review_category_all_count">全部 %1$s</string>
+    <string name="adventure_review_category_empty">這個分類還沒有條目</string>
+    <string name="adventure_review_row_no_score">暫無評分</string>
+    <string name="adventure_review_row_count">%1$s 人評分</string>
+    <string name="adventure_review_row_needs_ratings">滿 10 人顯示</string>
+
+    <string name="adventure_review_gate_title">親愛的冒險者</string>
+    <string name="adventure_review_gate_body_prefix">「冒險點評」板塊可能包含您尚未體驗的遊戲內容。若繼續瀏覽板塊，</string>
+    <string name="adventure_review_gate_body_risk">可能存在劇透風險</string>
+    <string name="adventure_review_gate_body_suffix">；若只想查看特定內容，可直接搜尋並前往對應詳情頁。</string>
+    <string name="adventure_review_gate_continue">前往冒險點評</string>
+    <string name="adventure_review_gate_back">返回</string>
+    <string name="adventure_review_gate_current_character">目前角色</string>
+    <string name="adventure_review_gate_switch">切換角色</string>
+
+    <string name="adventure_review_detail_title">點評詳情</string>
+    <string name="adventure_review_detail_insufficient">評分人數不足 10 人</string>
+    <string name="adventure_review_detail_acclaimed">高分</string>
+    <string name="adventure_review_detail_online">%1$s 上線</string>
+    <string name="adventure_review_detail_rank">%1$s · 熱度第 %2$d</string>
+    <string name="adventure_review_detail_star_level">%1$d 星</string>
+    <string name="adventure_review_detail_rule_title">評分規則</string>
+    <string name="adventure_review_detail_rule">評分帳號數 ≥ 10 時，展示綜合評分。計算綜合評分時，同一帳號僅取最近發佈的一條評分參與計算，被管理員屏蔽的評分不參與計算。</string>
+    <string name="adventure_review_detail_score_accessibility">綜合評分 %1$s，滿分 10</string>
+    <string name="adventure_review_stars_accessibility">%1$s 星，滿分 5 星</string>
+
+    <string name="adventure_review_mall_section">商城獲取</string>
+    <string name="adventure_review_mall_item_shop">道具商城</string>
+
+    <string name="adventure_review_rate_title">評個分吧</string>
+    <string name="adventure_review_rate_write">寫點評</string>
+    <string name="adventure_review_rate_passed">已通關</string>
+    <string name="adventure_review_rate_locked">暫時不能點評</string>
+    <string name="adventure_review_rate_guest">點評和遊戲角色綁定，登入並選擇角色後才能打分、回覆和按讚。</string>
+    <string name="adventure_review_rate_guest_action">去登入</string>
+    <string name="adventure_review_rate_error">沒能確認點評資格</string>
+    <string name="adventure_review_rate_update_note">資料每天中午更新至前一天 24 點，剛通關請明天再來。</string>
+
+    <string name="adventure_review_mine_title">我的點評</string>
+    <string name="adventure_review_mine_count">共 %1$d 條</string>
+    <string name="adventure_review_mine_counted">計入綜合分</string>
+    <string name="adventure_review_mine_image_only">[圖片]</string>
+
+    <string name="adventure_review_comments_title">點評</string>
+    <string name="adventure_review_comments_empty">還沒有點評</string>
+    <string name="adventure_review_comments_empty_description">來寫第一條吧。</string>
+    <string name="adventure_review_comments_error">點評載入失敗</string>
+    <string name="adventure_review_comments_end">沒有更多點評了</string>
+    <string name="adventure_review_comments_order_hottest">最熱</string>
+    <string name="adventure_review_comments_order_latest">最新</string>
+    <string name="adventure_review_comments_order_earliest">最早</string>
+    <string name="adventure_review_comments_like">按讚</string>
+    <string name="adventure_review_comments_liked">已讚</string>
+    <string name="adventure_review_comments_reply">回覆</string>
+    <string name="adventure_review_comments_report">檢舉</string>
+    <string name="adventure_review_comments_delete">刪除</string>
+    <string name="adventure_review_comments_delete_review_title">刪除這條點評？</string>
+    <string name="adventure_review_comments_delete_reply_title">刪除這條回覆？</string>
+    <string name="adventure_review_comments_delete_message">刪除後無法恢復。</string>
+    <string name="adventure_review_comments_view_replies">查看 %1$d 條回覆</string>
+    <string name="adventure_review_comments_locate_failed">沒能定位到這條點評</string>
+    <string name="adventure_review_comments_reply_to">回覆 %1$s</string>
+    <string name="adventure_review_spoiler_hidden">劇透已隱藏</string>
+    <string name="adventure_review_spoiler_reveal">查看劇透</string>
+    <string name="adventure_review_spoiler_hide">收起劇透</string>
+
+    <string name="adventure_review_replies_title">回覆</string>
+    <string name="adventure_review_replies_all">全部回覆</string>
+    <string name="adventure_review_replies_empty">還沒有回覆</string>
+    <string name="adventure_review_replies_error">回覆載入失敗</string>
+    <string name="adventure_review_replies_end">沒有更多回覆了</string>
+    <string name="adventure_review_replies_placeholder">寫回覆…</string>
+    <string name="adventure_review_replies_send">傳送</string>
+
+    <string name="adventure_review_compose_title">寫點評</string>
+    <string name="adventure_review_compose_rating">給「%1$s」打分</string>
+    <string name="adventure_review_compose_placeholder">填寫我的評價</string>
+    <string name="adventure_review_compose_score_hint">點按星級，半顆星一檔</string>
+    <string name="adventure_review_compose_score_value">%1$d 分 · %2$s</string>
+    <string name="adventure_review_compose_need_score">請先評分</string>
+    <string name="adventure_review_compose_need_content">寫點什麼再發佈吧</string>
+    <string name="adventure_review_compose_publish">發佈</string>
+    <string name="adventure_review_compose_share_dynamic">同步到動態</string>
+    <string name="adventure_review_compose_visibility_everyone">所有人可見</string>
+    <string name="adventure_review_compose_visibility_mutual">互關可見</string>
+    <string name="adventure_review_compose_visibility_only_me">僅自己可見</string>
+    <string name="adventure_review_compose_image_url">圖片位址（可選）</string>
+
+    <string name="adventure_review_score_level1">很差</string>
+    <string name="adventure_review_score_level2">較差</string>
+    <string name="adventure_review_score_level3">還行</string>
+    <string name="adventure_review_score_level4">推薦</string>
+    <string name="adventure_review_score_level5">力薦</string>
+
+    <string name="adventure_review_error_auth">請先登入並選擇石之家角色。</string>
+    <string name="adventure_review_error_conflict">石之家帳號已在其他裝置登入。</string>
+    <string name="adventure_review_error_publish_unconfirmed">內容可能已經發出去了，請先到列表裡確認，別重複發。</string>
+    <string name="adventure_review_error_generic">石之家暫時沒能完成這一步，請稍後再試。</string>
+</resources>

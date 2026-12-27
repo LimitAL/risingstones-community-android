@@ -1,7 +1,18 @@
 package top.cxmeow.risingstones.feature.guild.data
 
 import java.net.URI
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 import top.cxmeow.risingstones.feature.guild.domain.GuildMemberSourceRows
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoReadPage
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoRelayDraft
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoRelayService
+import top.cxmeow.risingstones.feature.guild.domain.GuildPhotoSubCommentOrder
 import top.cxmeow.risingstones.feature.guild.domain.GuildReadSnapshot
 import top.cxmeow.risingstones.feature.guild.domain.GuildReadPhoto
 import kotlinx.coroutines.CancellationException
@@ -48,15 +59,17 @@ import top.cxmeow.risingstones.feature.guild.domain.GuildUploadedImage
 import top.cxmeow.risingstones.feature.guild.domain.OwnGuild
 import top.cxmeow.risingstones.network.RisingStonesApiQueryItem
 import top.cxmeow.risingstones.network.RisingStonesApiRequest
-import top.cxmeow.risingstones.network.RisingStonesHttpException
+import top.cxmeow.risingstones.network.RisingStonesAuthFailureDetector
+import top.cxmeow.risingstones.network.RisingStonesIdentityConflictDetector
 import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 import top.cxmeow.risingstones.network.RisingStonesResponsePolicy
+import top.cxmeow.risingstones.network.withTempSuid
 
 class GuildApiService(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
-) : GuildService, GuildActionService {
+) : GuildService, GuildActionService, GuildPhotoRelayService {
     private val commentOwnership = GuildCommentOwnershipRegistry()
     private val actions = GuildActionApiDelegate(client, sessionProvider, json, commentOwnership)
 
@@ -116,6 +129,9 @@ class GuildApiService(
     override suspend fun deletePhoto(scope: GuildActionScope, photoId: Int) =
         actions.deletePhoto(scope, photoId)
 
+    override suspend fun relayPhoto(scope: GuildActionScope, draft: GuildPhotoRelayDraft) =
+        actions.relayPhoto(scope, draft)
+
     override suspend fun ownGuild(): OwnGuild = parseOwnGuild(
         get(BasicInfoPath).requiredObject(),
     )
@@ -133,8 +149,8 @@ class GuildApiService(
         val masked = house?.takeIf(String::isNotEmpty)?.all { it == '*' } == true
         val result = if(masked) parsed.copy(housing = GuildHousing(GuildHousingVisibility.Private, null, null)) else parsed
         if (result.id != guildId) throw GuildException.InvalidResponse
-        return GuildReadSnapshot(result, row.optionalNonNegativeInt("member_num"),
-            row.optionalNonNegativeInt("active_member_num"), row.optionalFlag("isGuildMember", false),
+        return GuildReadSnapshot(result, row.optionalNonNegativeFlexibleInt("member_num"),
+            row.optionalNonNegativeFlexibleInt("active_member_num"), row.optionalFlag("isGuildMember", false),
             row.optionalText("guild_board")?.takeIf(String::isNotBlank),
             row.optionalText("part_date")?.takeIf(String::isNotBlank), guildReadEmblem(row.optionalText("grand_parentid")))
     }
@@ -143,9 +159,22 @@ class GuildApiService(
         val data = get(guildPath("getGuildMember"), listOf(q("guild_id", guildId.value))).requiredObject()
         val registered = data.optionalMemberArray("registered")
         val unregistered = data.optionalMemberArray("unRegister")
+        val seenRegisteredUuids = hashSetOf<String>()
+        val dedupedRegistered = registered.orEmpty()
+            .map { member(it.requiredObject(), true) }
+            .filter { member ->
+                val uuid = member.authorUuid
+                uuid == null || seenRegisteredUuids.add(uuid)
+            }
+        val seenUnregisteredKeys = hashSetOf<String>()
+        val dedupedUnregistered = unregistered.orEmpty()
+            .map { member(it.requiredObject(), false) }
+            .filter { member ->
+                seenUnregisteredKeys.add("${member.areaName}|${member.groupName}|${member.characterName}")
+            }
         return GuildMembers(
-            registered = registered.orEmpty().map { member(it.requiredObject(), true) },
-            unregistered = unregistered.orEmpty().map { member(it.requiredObject(), false) },
+            registered = dedupedRegistered,
+            unregistered = dedupedUnregistered,
             sourceRows = GuildMemberSourceRows(registered?.size, unregistered?.size),
         )
     }
@@ -175,15 +204,23 @@ class GuildApiService(
         return GuildPage(result.items.map { it.photo }, result.page, result.hasMore, result.totalCount)
     }
 
-    suspend fun readPhotos(guildId: GuildId, page: Int = 1): GuildPage<GuildReadPhoto> {
+    suspend fun readPhotos(guildId: GuildId, page: Int = 1): GuildPage<GuildReadPhoto> =
+        readPhotoPage(guildId, page).page
+
+    suspend fun readPhotoPage(guildId: GuildId, page: Int = 1): GuildPhotoReadPage {
         require(page > 0)
         val data = get(guildPath("getGuildPhotos"),
             listOf(q("guild_id", guildId.value), q("page", page), q("limit", PhotoPageSize))).requiredObject()
         val rows = data.requiredArray("rows")
-        return GuildPage(rows.map { element ->
+        val guildPage = GuildPage(rows.map { element ->
             val row = element.requiredObject()
             GuildReadPhoto(photoSummary(row), row.optionalText("uuid")?.trim()?.takeIf { it.isNotEmpty() && it != "-" && !it.all { c -> c == '*' } })
         }, page, rows.isNotEmpty(), data.optionalNonNegativeInt("count"))
+        return GuildPhotoReadPage(
+            page = guildPage,
+            isGuildMember = data.optionalMembershipFlag("is_guild_member"),
+            isGuildMaster = data.optionalMembershipFlag("is_guild_master"),
+        )
     }
 
     override suspend fun photo(id: Int): GuildPhotoDetail {
@@ -221,14 +258,21 @@ class GuildApiService(
         )
     }
 
-    override suspend fun replies(rootParentId: Int, page: Int): GuildPage<GuildPhotoComment> {
+    override suspend fun replies(rootParentId: Int, page: Int): GuildPage<GuildPhotoComment> =
+        replies(rootParentId, page, GuildPhotoSubCommentOrder.Earliest)
+
+    override suspend fun replies(
+        rootParentId: Int,
+        page: Int,
+        order: GuildPhotoSubCommentOrder,
+    ): GuildPage<GuildPhotoComment> {
         require(rootParentId > 0)
         require(page > 0)
         val data = get(
             guildPath("guildPhotoSubCommentDetail"),
             listOf(
                 q("root_parent", rootParentId),
-                q("order", "earliest"),
+                q("order", order.wireValue),
                 q("page", page),
                 q("limit", CommentPageSize),
             ),
@@ -297,19 +341,19 @@ internal suspend fun readGuildPayload(
     )
     currentCoroutineContext().ensureActive()
     val response = try {
-        client.execute(RisingStonesApiRequest(path = path, query = query, headers = headers))
+        client.execute(RisingStonesApiRequest(path = path, query = query.withTempSuid(), headers = headers))
     } catch (error: CancellationException) {
         throw error
     } catch (error: Exception) {
-        val status = generateSequence<Throwable>(error) { it.cause }
-            .filterIsInstance<RisingStonesHttpException.ServerResponse>()
-            .firstOrNull()
-            ?.statusCode
-        if (status == 401 || status == 403) throw GuildException.AuthenticationRequired
+        if (RisingStonesIdentityConflictDetector.isIdentityConflict(error, json) ||
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(error, json)
+        ) {
+            throw GuildException.AuthenticationRequired
+        }
         throw GuildException.Network
     }
     currentCoroutineContext().ensureActive()
-    if (response.statusCode == 401 || response.statusCode == 403) {
+    if (RisingStonesAuthFailureDetector.isHttpAuthenticationFailure(response.statusCode)) {
         throw GuildException.AuthenticationRequired
     }
     if (response.statusCode !in 200..299) throw GuildException.Network
@@ -319,11 +363,13 @@ internal suspend fun readGuildPayload(
         null
     } ?: throw GuildException.InvalidResponse
     val code = envelope.optionalInt("code") ?: throw GuildException.InvalidResponse
-    if (RisingStonesResponsePolicy.accepts(code)) {
+    if (RisingStonesResponsePolicy.isStrictSuccess(code)) {
         return envelope["data"] ?: throw GuildException.InvalidResponse
     }
-    when (code) {
-        10001, 10403, 10105 -> throw GuildException.AuthenticationRequired
+    when {
+        RisingStonesIdentityConflictDetector.isIdentityConflict(envelope) ||
+            RisingStonesAuthFailureDetector.isAuthenticationFailure(envelope) ->
+            throw GuildException.AuthenticationRequired
         else -> throw GuildException.Business(code)
     }
 }
@@ -348,8 +394,8 @@ internal fun guildInfo(value: JsonObject): GuildInfo {
         createdAt = value.optionalText("create_time")?.takeIf(String::isNotBlank),
         // The official page uses parseInt and falls back to an unavailable rank.
         rank = value.optionalNonNegativeIntegerPrefix("guild_rank"),
-        memberCount = value.optionalNonNegativeInt("member_num") ?: 0,
-        activeMemberCount = value.optionalNonNegativeInt("active_member_num") ?: 0,
+        memberCount = value.optionalNonNegativeFlexibleInt("member_num") ?: 0,
+        activeMemberCount = value.optionalNonNegativeFlexibleInt("active_member_num") ?: 0,
         grandCompanyName = value.optionalText("grand_parentname").orEmpty(),
         weekdayActiveTime = value.optionalText("active_time_weekday")?.takeIf(String::isNotBlank),
         weekendActiveTime = value.optionalText("active_time_weekend")?.takeIf(String::isNotBlank),
@@ -392,7 +438,7 @@ private fun activity(value: JsonObject): GuildActivitySummary = GuildActivitySum
 
 private fun photoSummary(value: JsonObject): GuildPhotoSummary = GuildPhotoSummary(
     id = value.requiredPositiveInt("id"),
-    photoUrl = value.requiredImage("photo_url"),
+    photoUrl = value.requiredFirstImage("photo_url"),
     characterName = value.optionalText("character_name").orEmpty(),
     avatarUrl = safeImage(value.optionalText("avatar")),
     commentCount = value.optionalNonNegativeInt("comment_count") ?: 0,
@@ -402,10 +448,12 @@ private fun photoSummary(value: JsonObject): GuildPhotoSummary = GuildPhotoSumma
 
 private fun photoDetail(value: JsonObject): GuildPhotoDetail {
     val user = value["userInfo"] as? JsonObject
+    val urls = safeImages(value.optionalText("photo_url"))
+    val primaryUrl = urls.firstOrNull() ?: throw GuildException.InvalidResponse
     return GuildPhotoDetail(
         id = value.requiredPositiveInt("id"),
         guildId = guildId(value.requiredText("guild_id")),
-        photoUrl = value.requiredImage("photo_url"),
+        photoUrl = primaryUrl,
         authorUuid = value.optionalText("uuid")?.takeIf(String::isNotBlank),
         characterName = value.optionalText("character_name") ?: user?.optionalText("character_name").orEmpty(),
         areaName = value.optionalText("area_name") ?: user?.optionalText("area_name").orEmpty(),
@@ -415,6 +463,10 @@ private fun photoDetail(value: JsonObject): GuildPhotoDetail {
         commentCount = value.optionalNonNegativeInt("comment_count") ?: 0,
         likeCount = value.optionalNonNegativeInt("like_count") ?: 0,
         isLiked = value.optionalFlag("is_like", false),
+        photoUrls = urls,
+        title = value.optionalText("title")?.trim()?.takeIf(String::isNotEmpty),
+        createdAt = parseGuildDate(value.optionalText("created_at")),
+        isMine = value.optionalFlag("is_mine", false),
     )
 }
 
@@ -495,6 +547,19 @@ private fun JsonObject.optionalNonNegativeInt(name: String): Int? {
     return value.takeIf { it >= 0 } ?: throw GuildException.InvalidResponse
 }
 
+private fun JsonObject.optionalNonNegativeFlexibleInt(name: String): Int? {
+    val element = this[name] ?: return null
+    if (element is JsonNull) return null
+    val primitive = element as? JsonPrimitive ?: throw GuildException.InvalidResponse
+    if (!primitive.isString && primitive.booleanOrNull != null) throw GuildException.InvalidResponse
+    val text = primitive.contentOrNull?.trim() ?: throw GuildException.InvalidResponse
+    if (text.isEmpty()) return null
+    val value = text.toIntOrNull()
+        ?: text.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt()
+        ?: throw GuildException.InvalidResponse
+    return value.takeIf { it >= 0 } ?: throw GuildException.InvalidResponse
+}
+
 private fun JsonObject.optionalNonNegativeIntegerPrefix(name: String): Int? {
     val element = this[name] ?: return null
     if (element is JsonNull) return null
@@ -515,17 +580,31 @@ private fun JsonObject.optionalFlag(name: String, default: Boolean): Boolean {
     return value == 1
 }
 
+private fun JsonObject.optionalMembershipFlag(name: String): Boolean {
+    val element = this[name] ?: return false
+    if (element is JsonNull) return false
+    val primitive = element as? JsonPrimitive ?: return false
+    primitive.booleanOrNull?.let { return it }
+    return primitive.contentOrNull?.trim() == "1"
+}
+
 private fun JsonObject.optionalStringArray(name: String): List<String> {
     val element = this[name] ?: return emptyList()
     if (element is JsonNull) return emptyList()
-    val rows = element as? JsonArray ?: throw GuildException.InvalidResponse
-    return rows.map { row ->
-        (row as? JsonPrimitive)?.contentOrNull ?: throw GuildException.InvalidResponse
-    }.map(String::trim).filter(String::isNotEmpty)
+    return when (element) {
+        is JsonArray -> element.map { row ->
+            (row as? JsonPrimitive)?.contentOrNull ?: throw GuildException.InvalidResponse
+        }.map(String::trim).filter(String::isNotEmpty)
+        is JsonPrimitive -> {
+            if (!element.isString) throw GuildException.InvalidResponse
+            element.content.split(',').map(String::trim).filter(String::isNotEmpty)
+        }
+        else -> throw GuildException.InvalidResponse
+    }
 }
 
-private fun JsonObject.requiredImage(name: String): String =
-    safeImage(optionalText(name)) ?: throw GuildException.InvalidResponse
+private fun JsonObject.requiredFirstImage(name: String): String =
+    safeImages(optionalText(name)).firstOrNull() ?: throw GuildException.InvalidResponse
 
 private fun safeImages(value: String?): List<String> = value.orEmpty().split(',')
     .map(String::trim)
@@ -564,4 +643,30 @@ private fun JsonObject.optionalMemberArray(name: String): JsonArray? = when (val
     null, JsonNull -> null
     is JsonArray -> value
     else -> throw GuildException.InvalidResponse
+}
+
+private val GuildDateTimeFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT)
+
+private fun parseGuildDate(value: String?): Instant? {
+    val trimmed = value?.trim()?.takeIf { it.isNotEmpty() && it != "-" } ?: return null
+    trimmed.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }?.let { seconds ->
+        val millis = seconds * 1000.0
+        if (millis.isFinite() && millis < Long.MAX_VALUE.toDouble()) {
+            return runCatching { Instant.ofEpochMilli(millis.toLong()) }.getOrNull()
+        }
+        return null
+    }
+    val parsers = listOf<() -> Instant>(
+        { Instant.parse(trimmed) },
+        { OffsetDateTime.parse(trimmed).toInstant() },
+        { LocalDateTime.parse(trimmed, GuildDateTimeFormatter).atZone(ZoneId.of("Asia/Shanghai")).toInstant() },
+    )
+    for (parse in parsers) {
+        try {
+            return parse()
+        } catch (_: DateTimeParseException) {
+        }
+    }
+    return null
 }

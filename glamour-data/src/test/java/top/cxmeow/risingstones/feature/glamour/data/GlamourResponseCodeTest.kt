@@ -18,11 +18,11 @@ import top.cxmeow.risingstones.network.RisingStonesPublicApiClient
 
 class GlamourResponseCodeTest {
     @Test
-    fun alternateAcceptedCodeReturnsTheValidatedReadPayload() = runBlocking {
+    fun alternateAcceptedCodeReturnsTheValidatedReadPayloadOnFollowingFeed() = runBlocking {
         val transport = ResponseCodeTransport()
         val session = ResponseCodeSession()
 
-        val page = service(transport, session).fetchBrowsePage(GlamourBrowseRequest())
+        val page = service(transport, session).fetchBrowsePage(GlamourBrowseRequest(following = true))
 
         assertEquals(42, page.page.items.single().id)
         assertEquals("Fixture", page.page.items.single().title)
@@ -31,28 +31,42 @@ class GlamourResponseCodeTest {
     }
 
     @Test
-    fun alternateAcceptedWriteCodeNeverRefreshesOrReplaysMutations() = runBlocking {
+    fun alternateAcceptedWriteCodeIsAllowedOnlyOnFolderOperationsWithoutReplay() = runBlocking {
         val transport = ResponseCodeTransport().apply {
             body = """{"code":10002,"data":null}"""
         }
         val session = ResponseCodeSession()
         val service = service(transport, session)
-        val actions = listOf<suspend () -> Unit>(
+        val allowedActions = listOf<suspend () -> Unit>(
             { service.createFavoriteFolder("Fixture", true) },
             { service.updateFavoriteFolder(7, "Updated", false) },
             { service.deleteFavoriteFolder(7) },
+        )
+        val allowedPaths = listOf("createFavorites", "updateFavorites", "deleteFavorites")
+
+        allowedActions.forEachIndexed { index, action ->
+            action()
+            assertEquals(index + 1, transport.requests.size)
+            assertEquals(allowedPaths[index], transport.requests.last().url.toHttpUrl().pathSegments.last())
+            assertEquals(if (index == 2) RisingStonesHttpMethod.Delete else RisingStonesHttpMethod.Post,
+                transport.requests.last().method)
+            assertEquals(0, session.refreshes)
+        }
+
+        val strictActions = listOf<suspend () -> Unit>(
+            { service.fetchBrowsePage(GlamourBrowseRequest()) },
             { service.claimCoupon("fixture-invite", 42) },
             { service.favoriteInFolder(42, 7) },
             { service.cancelFavorite(42) },
+            { service.toggleLike(42) },
         )
-        val paths = listOf("createFavorites", "updateFavorites", "deleteFavorites", "claimCoupon", "favorite", "cancelFavorite")
-
-        actions.forEachIndexed { index, action ->
-            action()
-            assertEquals(index + 1, transport.requests.size)
-            assertEquals(paths[index], transport.requests.last().url.toHttpUrl().pathSegments.last())
-            assertEquals(if (index == 2) RisingStonesHttpMethod.Delete else RisingStonesHttpMethod.Post,
-                transport.requests.last().method)
+        strictActions.forEach { action ->
+            try {
+                action()
+                fail("Strict endpoint must reject 10002")
+            } catch (error: GlamourException.Business) {
+                assertEquals(10002, error.code)
+            }
             assertEquals(0, session.refreshes)
         }
     }
@@ -67,7 +81,7 @@ class GlamourResponseCodeTest {
             val transport = ResponseCodeTransport().apply { this.body = body }
             val session = ResponseCodeSession()
             try {
-                service(transport, session).fetchBrowsePage(GlamourBrowseRequest())
+                service(transport, session).fetchBrowsePage(GlamourBrowseRequest(following = true))
                 fail("An accepted envelope must not bypass payload validation")
             } catch (_: GlamourException.MissingPayload) { }
             assertEquals(1, transport.requests.size)
@@ -84,10 +98,10 @@ class GlamourResponseCodeTest {
             val session = ResponseCodeSession()
             val service = service(transport, session)
 
-            assertEquals(42, service.fetchBrowsePage(GlamourBrowseRequest()).page.items.single().id)
-            service.claimCoupon("fixture-invite", 42)
+            assertEquals(42, service.fetchBrowsePage(GlamourBrowseRequest(following = true)).page.items.single().id)
+            service.createFavoriteFolder("Fixture", true)
 
-            assertEquals(listOf("glamoursList", "claimCoupon"),
+            assertEquals(listOf("glamoursFollowList", "createFavorites"),
                 transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
             assertEquals(0, session.refreshes)
         }

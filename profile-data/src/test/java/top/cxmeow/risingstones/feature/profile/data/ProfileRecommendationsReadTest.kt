@@ -17,7 +17,7 @@ class ProfileRecommendationsReadTest {
         override suspend fun execute(request:RisingStonesHttpRequest):RisingStonesHttpResponse {
             check(request.method==RisingStonesHttpMethod.Get)
             val url=request.url.toHttpUrl()
-            check(url.encodedPath=="/api/home/userRelation/getUnFollowFriend" && url.queryParameterNames.isEmpty())
+            check(url.encodedPath=="/api/home/userRelation/getUnFollowFriend" && url.queryParameterNames==setOf("tempsuid") && !url.queryParameter("tempsuid").isNullOrBlank())
             requests+=request
             if(cancel)throw CancellationException()
             return RisingStonesHttpResponse(200,emptyMap(),("{\"code\":$code,\"data\":$data}").encodeToByteArray())
@@ -49,7 +49,8 @@ class ProfileRecommendationsReadTest {
     }
     @Test fun readCapabilityAuthenticationBusinessAndCancellationAreNotEmptySuccess()=runTest {
         val w=Wire();val s=Session();val service=api(w,s)
-        w.code=10001;try{service.fetchRecommendedUsers();fail()}catch(_:ProfileException.AuthenticationRequired){};assertEquals(1,s.refreshes);assertEquals(2,w.requests.size)
+        w.code=401;try{service.fetchRecommendedUsers();fail()}catch(_:ProfileException.AuthenticationRequired){};assertEquals(1,s.refreshes);assertEquals(2,w.requests.size)
+        w.code=10001;try{service.fetchRecommendedUsers();fail()}catch(e:ProfileException.Business){assertEquals(10001,e.code)}
         w.code=10002;try{service.fetchRecommendedUsers();fail()}catch(e:ProfileException.Business){assertEquals(10002,e.code)}
         w.code=500;try{service.fetchRecommendedUsers();fail()}catch(e:ProfileException.Business){assertEquals(500,e.code)}
         w.cancel=true;try{service.fetchRecommendedUsers();fail()}catch(_:CancellationException){}

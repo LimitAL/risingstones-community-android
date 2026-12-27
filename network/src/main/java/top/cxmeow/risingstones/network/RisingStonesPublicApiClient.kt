@@ -1,6 +1,8 @@
 package top.cxmeow.risingstones.network
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 data class RisingStonesApiQueryItem(
@@ -20,6 +22,88 @@ data class RisingStonesApiRequest(
         "RisingStonesApiRequest(" +
             "path=$path, method=$method, queryNames=${query.map(RisingStonesApiQueryItem::name)}, " +
             "headerNames=${headers.keys}, bodySize=${body?.size ?: 0}, contentType=$contentType)"
+
+    companion object {
+        fun formPost(
+            path: String,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            fields: List<Pair<String, String?>> = emptyList(),
+            headers: Map<String, String> = emptyMap(),
+        ): RisingStonesApiRequest = RisingStonesApiRequest(
+            path = path,
+            method = RisingStonesHttpMethod.Post,
+            query = query,
+            headers = headers,
+            body = RisingStonesFormEncoding.encodeBody(fields),
+            contentType = RisingStonesFormEncoding.FormUrlEncodedContentType,
+        )
+
+        fun jsonDelete(
+            path: String,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            body: ByteArray? = null,
+            headers: Map<String, String> = emptyMap(),
+        ): RisingStonesApiRequest = RisingStonesApiRequest(
+            path = path,
+            method = RisingStonesHttpMethod.Delete,
+            query = query,
+            headers = headers,
+            body = body,
+            contentType = RisingStonesFormEncoding.JsonContentType,
+        )
+
+        fun jsonDelete(
+            path: String,
+            body: JsonElement,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            headers: Map<String, String> = emptyMap(),
+            json: Json = RisingStonesDefaultJson,
+        ): RisingStonesApiRequest = jsonDelete(
+            path = path,
+            query = query,
+            body = json.encodeToString(JsonElement.serializer(), body).encodeToByteArray(),
+            headers = headers,
+        )
+
+        fun jsonDelete(
+            path: String,
+            jsonBody: String,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            headers: Map<String, String> = emptyMap(),
+        ): RisingStonesApiRequest = jsonDelete(
+            path = path,
+            query = query,
+            body = jsonBody.encodeToByteArray(),
+            headers = headers,
+        )
+
+        fun jsonPost(
+            path: String,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            body: ByteArray? = null,
+            headers: Map<String, String> = emptyMap(),
+        ): RisingStonesApiRequest = RisingStonesApiRequest(
+            path = path,
+            method = RisingStonesHttpMethod.Post,
+            query = query,
+            headers = headers,
+            body = body,
+            contentType = RisingStonesFormEncoding.JsonContentType,
+        )
+
+        fun jsonPost(
+            path: String,
+            body: JsonElement,
+            query: List<RisingStonesApiQueryItem> = emptyList(),
+            headers: Map<String, String> = emptyMap(),
+            json: Json = RisingStonesDefaultJson,
+        ): RisingStonesApiRequest = jsonPost(
+            path = path,
+            query = query,
+            body = json.encodeToString(JsonElement.serializer(), body).encodeToByteArray(),
+            headers = headers,
+        )
+    }
 }
 
 class RisingStonesEndpointException(cause: Throwable?) :

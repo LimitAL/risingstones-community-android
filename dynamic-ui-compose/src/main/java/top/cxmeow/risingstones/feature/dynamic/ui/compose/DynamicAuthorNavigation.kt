@@ -18,7 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import top.cxmeow.risingstones.feature.dynamic.domain.DynamicAuthor
 
-private val LocalDynamicAuthorNavigation = compositionLocalOf<((String) -> Unit)?> { null }
+internal val LocalDynamicAuthorNavigation = compositionLocalOf<((String) -> Unit)?> { null }
 
 /** Optional community profile navigation using the author's official community UUID. */
 @Composable
