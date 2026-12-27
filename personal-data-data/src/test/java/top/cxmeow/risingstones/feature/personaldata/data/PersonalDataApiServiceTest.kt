@@ -167,6 +167,35 @@ class PersonalDataApiServiceTest {
         assertEquals("Parasol", result.glamour?.fashionAccessories?.first()?.name)
     }
 
+    private suspend fun ultimateDashboard(data: String) = service(object : RisingStonesHttpClient {
+        override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
+            assertTrue(request.url.toHttpUrl().encodedPath.endsWith("gaoNanFirst1"))
+            return RisingStonesHttpResponse(200, emptyMap(), """{"code":10000,"data":$data}""".encodeToByteArray())
+        }
+    }).fetchUltimateDashboard()
+
+    @Test
+    fun ultimateDashboardSkipsNullEntries() = runBlocking {
+        val dashboard = ultimateDashboard(
+            """[{"territory_type":"733","clear_times":"6"},null,{"territory_type":"968","clear_times":"41"}]""",
+        )
+
+        assertEquals(listOf(733, 968), dashboard.summaries.map { it.territoryType })
+        assertTrue(ultimateDashboard("[null]").summaries.isEmpty())
+    }
+
+    @Test
+    fun ultimateDashboardStillRejectsOtherNonObjectEntries() = runBlocking {
+        for (entry in listOf("1", "\"text\"", "[]")) {
+            try {
+                ultimateDashboard("""[{"territory_type":"968","clear_times":"41"},$entry]""")
+                fail("Expected $entry to be rejected")
+            } catch (_: PersonalDataException.MissingPayload) {
+                // Expected.
+            }
+        }
+    }
+
     private suspend fun numericUltimate(value: String, territory: String = "968") = service(object : RisingStonesHttpClient {
         override suspend fun execute(request: RisingStonesHttpRequest): RisingStonesHttpResponse {
             assertTrue(request.url.toHttpUrl().encodedPath.endsWith("gaoNanFirst1"))

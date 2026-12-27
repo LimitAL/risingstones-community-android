@@ -248,7 +248,9 @@ class PersonalDataApiService(
     }
 
     override suspend fun fetchUltimateDashboard(): UltimateDashboard {
-        val rows = (rising("api/home/dataCenter/gaoNanFirst1").element("data") ?: JsonNull).rows()
+        val data = rising("api/home/dataCenter/gaoNanFirst1").element("data") ?: JsonNull
+        // The official dashboard may contain null entries; any other non-object entry is still invalid.
+        val rows = (if (data is JsonArray) JsonArray(data.filterNot { it is JsonNull }) else data).rows()
         return UltimateDashboard(rows.mapNotNull(::ultimateSummary))
     }
 

@@ -328,7 +328,7 @@ class PersonalDataMetricSemanticsTest {
             """{"code":10000}""",
             """{"code":10000,"data":null}""",
             """{"code":10000,"data":1}""",
-            """{"code":10000,"data":[{"territory_type":968},null]}""",
+            """{"code":10000,"data":[{"territory_type":968},"invalid row"]}""",
         )) {
             assertMissingPayload { serviceWithResponse("gaoNanFirst1", payload).fetchUltimateDashboard() }
         }
