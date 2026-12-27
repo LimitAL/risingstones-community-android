@@ -35,6 +35,9 @@ data class CommunityMessage(
     val contactInformation: String?,
     val comment: MessageCommentMetadata? = null,
     val system: MessageSystemMetadata? = null,
+    val mention: MessageMentionMetadata? = null,
+    val like: MessageLikeMetadata? = null,
+    val recruitment: MessageRecruitmentMetadata? = null,
 )
 
 data class MessagePage(val items: List<CommunityMessage>, val page: Int, val hasMore: Boolean)

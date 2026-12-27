@@ -215,7 +215,7 @@ class MessageApiServiceTest {
             val service = MessageApiService(client(transport), provider)
             assertEquals(2, service.fetchUnreadSummary().mentions)
             for (category in MessageCategory.entries) {
-                val row = """{"msg_id":"fixture","title":"Fixture"}"""
+                val row = """{"msg_id":"fixture","id":1,"recruit_response_id":1,"like_from":2,"title":"Fixture"}"""
                 transport.data = when (category) {
                     MessageCategory.System -> """{"data":[$row],"count":1}"""
                     MessageCategory.Mentions, MessageCategory.Recruitment, MessageCategory.Responses ->
