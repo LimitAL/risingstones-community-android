@@ -25,7 +25,8 @@ class MessageInteractionParityTest {
         assertEquals(MessageTarget(MessageTargetKind.Guide,11),page.items[1].target)
         assertEquals(MessageMentionPlace.Comment,page.items[1].interactionMention!!.place)
         assertNull(page.items[1].interactionMention!!.mentionedName)
-        assertTrue(page.items[2].interactionMention!!.subject.deleted);assertEquals(MessageTarget(MessageTargetKind.GuildPhoto,9),page.items[2].target)
+        assertTrue(page.items[2].interactionMention!!.subject.deleted)
+        assertNull(page.items[2].target)
         assertEquals(MessageTarget(MessageTargetKind.RolePlayRecruitment,99),page.items[3].target)
         assertEquals(1,fixture.requests.size)
     }
