@@ -212,7 +212,7 @@ class PersonalDataReadBoundaryTest {
             val transport = Transport {
                 if (it.url.contains("fishNum2")) {
                     if (cancel) throw CancellationException("Fixture cancellation")
-                    response("{\"code\":10001}")
+                    response("{\"code\":10403,\"msg\":\"请先登录\"}")
                 } else response("{\"code\":10000,\"data\":[]}")
             }
             try {
@@ -223,6 +223,18 @@ class PersonalDataReadBoundaryTest {
                 else assertTrue(failure is PersonalDataException.AuthenticationRequired)
             }
         }
+    }
+
+    @Test fun fishingRawBusinessErrorKeepsOtherSectionsWithoutRefreshing() = runTest {
+        val session = Session()
+        val transport = Transport {
+            if (it.url.contains("fishNum2")) response("""{"code":10001,"msg":"操作太快"}""")
+            else response("""{"code":10000,"data":[]}""")
+        }
+        val result = service(session, transport).fetchFishingWithRawRate()
+        assertEquals("load_failed", result.content.sections.first { it.id == "fish" }.error)
+        assertTrue(result.content.sections.filter { it.id != "fish" }.all { it.error == null })
+        assertEquals(0, session.refreshes)
     }
 
     @Test fun fishingRawSummaryFailureDoesNotReturnStaleRate() = runTest {
