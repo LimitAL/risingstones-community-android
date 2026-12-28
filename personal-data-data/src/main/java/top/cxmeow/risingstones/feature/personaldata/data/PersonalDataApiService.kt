@@ -65,6 +65,10 @@ import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataFishingRa
 import top.cxmeow.risingstones.feature.personaldata.domain.PersonalDataNativeExplorationService
 import top.cxmeow.risingstones.feature.personaldata.domain.ExplorationQuery
 import top.cxmeow.risingstones.feature.personaldata.domain.ExplorationBoard
+import top.cxmeow.risingstones.feature.personaldata.domain.ExplorationQueryProfile
+import top.cxmeow.risingstones.feature.personaldata.domain.DeepDungeonType
+import top.cxmeow.risingstones.feature.personaldata.domain.occultCrescentSummaryOf
+import top.cxmeow.risingstones.feature.personaldata.domain.deepDungeonSummaryOf
 import top.cxmeow.risingstones.feature.personaldata.domain.ExplorationSectionKind
 import top.cxmeow.risingstones.feature.personaldata.domain.UltimateDashboard
 import top.cxmeow.risingstones.feature.personaldata.domain.UltimateDeathPoint
@@ -162,6 +166,14 @@ class PersonalDataApiService(
 
     override suspend fun fetchExplorationHistory(board: ExplorationBoard, section: ExplorationSectionKind, query: ExplorationQuery) =
         exploration.history(board, section, query)
+
+    override suspend fun fetchOccultCrescentSummary() = occultCrescentSummaryOf(
+        exploration.summaryRecords(ExplorationBoard.OccultCrescent, ExplorationQuery(ExplorationQueryProfile.AstriaNative)),
+    )
+
+    override suspend fun fetchDeepDungeonSummary(type: DeepDungeonType) = deepDungeonSummaryOf(
+        exploration.summaryRecords(ExplorationBoard.DeepDungeon, ExplorationQuery(ExplorationQueryProfile.AstriaNative, type)),
+    )
 
     override val hasCommunityIdentity: Boolean
         get() = RisingStonesCapability.PersonalData in sessionProvider.capabilities

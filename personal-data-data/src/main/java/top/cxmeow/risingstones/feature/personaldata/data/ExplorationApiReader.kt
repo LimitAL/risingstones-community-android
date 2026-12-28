@@ -51,6 +51,16 @@ internal class ExplorationApiReader(
         ExplorationOverview(board, true, summary?.records?.firstOrNull()?.fields.orEmpty(), sections)
     }
 
+    /** The single endpoint behind the board's overview numbers, without availability or other sections. */
+    suspend fun summaryRecords(board: ExplorationBoard, query: ExplorationQuery): List<ExplorationRecord> {
+        val definition = when (board) {
+            ExplorationBoard.OccultCrescent -> OccultDefinitions
+            ExplorationBoard.DeepDungeon -> NativeDeepDefinitions
+        }.first { it.kind == Overview }
+        // Failures propagate: a failed read must not look like "no record".
+        return readRecords(definition, query)
+    }
+
     suspend fun history(board: ExplorationBoard, kind: ExplorationSectionKind, query: ExplorationQuery = ExplorationQuery()): ExplorationSection {
         val definition = when (board) {
             ExplorationBoard.OccultCrescent -> when (kind) {
@@ -69,6 +79,21 @@ internal class ExplorationApiReader(
     }
 
     private suspend fun readSection(definition: Definition, query: ExplorationQuery): ExplorationSection = try {
+        ExplorationSection(definition.kind, readRecords(definition, query))
+    } catch (error: CancellationException) { throw error
+    } catch (error: ExplorationException) {
+        requireAccess()
+        when (error) {
+            ExplorationException.AuthenticationRequired, ExplorationException.Unavailable -> throw error
+            else -> ExplorationSection(definition.kind, failure = when (error) {
+                ExplorationException.InvalidResponse -> ExplorationFailure.InvalidResponse
+                is ExplorationException.Business -> ExplorationFailure.Business
+                else -> ExplorationFailure.Network
+            })
+        }
+    }
+
+    private suspend fun readRecords(definition: Definition, query: ExplorationQuery): List<ExplorationRecord> {
         val native = query.profile == ExplorationQueryProfile.AstriaNative
         val raw = get(definition.path, if (native) nativeQuery(query, definition.path, definition.query) else definition.query, native)
         val data = if (native) nativeRows(raw) else raw as? JsonArray ?: throw ExplorationException.InvalidResponse
@@ -127,18 +152,7 @@ internal class ExplorationApiReader(
             }
         }
         requireAccess()
-        ExplorationSection(definition.kind, records.distinctBy { it.key })
-    } catch (error: CancellationException) { throw error
-    } catch (error: ExplorationException) {
-        requireAccess()
-        when (error) {
-            ExplorationException.AuthenticationRequired, ExplorationException.Unavailable -> throw error
-            else -> ExplorationSection(definition.kind, failure = when (error) {
-                ExplorationException.InvalidResponse -> ExplorationFailure.InvalidResponse
-                is ExplorationException.Business -> ExplorationFailure.Business
-                else -> ExplorationFailure.Network
-            })
-        }
+        return records.distinctBy { it.key }
     }
 
     private suspend fun get(endpoint: String, query: List<RisingStonesApiQueryItem> = emptyList(), native: Boolean = false): JsonElement {

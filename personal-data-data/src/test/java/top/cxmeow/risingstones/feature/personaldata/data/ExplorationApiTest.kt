@@ -153,6 +153,68 @@ class ExplorationApiTest {
         catch (_: CancellationException) { }
     }
 
+    @Test fun occultSummaryReadsOnlyTheTotalEndpoint() = runBlocking {
+        val transport = ExplorationTransport()
+        transport.payloads["getMKDTotal1"] = """[{"now_level":"60","ce_times":"3","fate_times":"4","gold_num":"14"}]"""
+
+        val summary = service(transport).fetchOccultCrescentSummary()
+
+        assertEquals(OccultCrescentSummary("60", "3", "4", null, "14", null, null), summary)
+        assertEquals(listOf("getMKDTotal1"), transport.requests.map { it.url.toHttpUrl().pathSegments.last() })
+    }
+
+    @Test fun deepSummarySplitsClearsByIsSoloAndReadsOnlyTheTerritoryEndpoint() = runBlocking {
+        val transport = ExplorationTransport()
+        transport.payloads["getDDTerr1"] =
+            """[{"is_solo":"0","total_clear_time":"12","weapon_level":"70","armor_level":"99"},{"is_solo":1,"total_clear_time":5,"weapon_level":"99","armor_level":"80"}]"""
+
+        val summary = service(transport).fetchDeepDungeonSummary(DeepDungeonType.DD3)
+
+        assertEquals(DeepDungeonSummary(soloClears = 5, partyClears = 12, weaponLevel = 99, armorLevel = 99), summary)
+        val url = transport.requests.single().url.toHttpUrl()
+        assertEquals("getDDTerr1", url.pathSegments.last())
+        assertEquals("dd3", url.queryParameter("dd_type"))
+    }
+
+    @Test fun summariesSeparateNoRecordFromFailures() = runBlocking {
+        val empty = ExplorationTransport()
+        assertNull(service(empty).fetchOccultCrescentSummary())
+        assertNull(service(empty).fetchDeepDungeonSummary(DeepDungeonType.DD4))
+        empty.payloads["getDDTerr1"] = """[{"is_solo":"1","total_clear_time":"2"}]"""
+        assertEquals(DeepDungeonSummary(2, 0, null, null), service(empty).fetchDeepDungeonSummary(DeepDungeonType.DD4))
+
+        val rejected = ExplorationTransport().apply { codes["getMKDTotal1"] = 12345 }
+        try {
+            service(rejected).fetchOccultCrescentSummary()
+            fail()
+        } catch (error: ExplorationException.Business) { assertEquals(12345, error.code) }
+    }
+
+    @Test fun defaultSummariesMatchTheSingleEndpointReads() = runBlocking {
+        val transport = ExplorationTransport()
+        transport.payloads["getMKDTotal1"] = """[{"now_level":"60","gold_num":"14"}]"""
+        transport.payloads["getDDTerr1"] =
+            """[{"is_solo":"1","total_clear_time":"5","weapon_level":"9"},{"is_solo":"0","total_clear_time":"2"}]"""
+        val api = service(transport)
+        // Delegating only the abstract members keeps the interface defaults in play.
+        val legacy = object : PersonalDataNativeExplorationService, PersonalDataService by api {
+            override suspend fun fetchExplorationOverview(board: ExplorationBoard) = api.fetchExplorationOverview(board)
+            override suspend fun fetchExplorationHistory(board: ExplorationBoard, section: ExplorationSectionKind) =
+                api.fetchExplorationHistory(board, section)
+            override suspend fun fetchExplorationOverview(board: ExplorationBoard, query: ExplorationQuery) =
+                api.fetchExplorationOverview(board, query)
+            override suspend fun fetchExplorationHistory(
+                board: ExplorationBoard, section: ExplorationSectionKind, query: ExplorationQuery,
+            ) = api.fetchExplorationHistory(board, section, query)
+        }
+
+        assertEquals(api.fetchOccultCrescentSummary(), legacy.fetchOccultCrescentSummary())
+        assertEquals(
+            api.fetchDeepDungeonSummary(DeepDungeonType.DD4),
+            legacy.fetchDeepDungeonSummary(DeepDungeonType.DD4),
+        )
+    }
+
     private fun service(transport: ExplorationTransport, session: ExplorationSession = ExplorationSession()) =
         PersonalDataApiService(RisingStonesPublicApiClient(transport, listOf("https://rising.test")), session)
 }
