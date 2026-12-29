@@ -15,6 +15,7 @@ class ProfileApiService(
     ProfileUserSearchService,
     ProfileRecommendationService,
     ProfileRelationService,
+    ProfileRelationReadService,
     ProfilePanelService {
     override val canRead: Boolean get() = RisingStonesCapability.AccountRead in sessionProvider.capabilities
 
@@ -208,7 +209,8 @@ class ProfileApiService(
             if (id.any(Char::isISOControl)) return@mapNotNull null
             ProfileUserSearchEntry(id, meaningfulProfileText(row.text("character_name")).orEmpty(),
                 meaningfulProfileText(row.text("area_name")).orEmpty(), meaningfulProfileText(row.text("group_name")).orEmpty(),
-                profileImage(row.text("avatar")), meaningfulProfileText(row.text("profile")), sourceCount(row["fansNum"]))
+                profileImage(row.text("avatar")), meaningfulProfileText(row.text("profile")), sourceCount(row["fansNum"]),
+                row.number("relation"))
         }
         return ProfileUserSearchPage(users, page, rows.size >= limit)
     }
@@ -343,6 +345,31 @@ class ProfileApiService(
         }
         return ProfilePage(items, page, data.number("count")?.let { page.toLong() * PageSize < it }
             ?: (rows.size >= PageSize))
+    }
+
+    override suspend fun fetchRelations(
+        owner: ProfileOwner,
+        section: ProfileSection,
+        page: Int,
+    ): ProfileRelationPage {
+        require(section == ProfileSection.Following || section == ProfileSection.Followers) {
+            "fetchRelations supports Following and Followers only"
+        }
+        val normalizedPage = page.coerceAtLeast(1)
+        val params = owner.parameters() + listOf(q("page", normalizedPage), q("limit", PageSize))
+        val path = if (section == ProfileSection.Following) "userRelation/followList" else "userRelation/fansList"
+        val data = get(path, params)
+        val rows = data["rows"] as? JsonArray ?: throw ProfileException.InvalidResponse
+        val entries = rows.map { element ->
+            val row = element as? JsonObject ?: throw ProfileException.InvalidResponse
+            ProfileRelationPerson(
+                person = person(row),
+                relation = row.number("relation"),
+            )
+        }
+        val hasMore = data.number("count")?.let { normalizedPage.toLong() * PageSize < it }
+            ?: (rows.size >= PageSize)
+        return ProfileRelationPage(entries, normalizedPage, hasMore)
     }
 
     private suspend fun get(path: String, parameters: List<RisingStonesApiQueryItem>): JsonObject =

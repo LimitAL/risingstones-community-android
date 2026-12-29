@@ -35,3 +35,30 @@ interface ProfileRelationService {
 
     suspend fun bulkFollow(uuids: List<String>)
 }
+
+/**
+ * Relation list entry preserving the raw Rising Stones `relation` integer
+ * so callers can display and mutate per-row follow state.
+ */
+data class ProfileRelationPerson(
+    val person: ProfileListItem.Person,
+    val relation: Int? = null,
+) {
+    val followState: RisingStonesFollowState?
+        get() = RisingStonesFollowState.fromRelation(relation)
+}
+
+data class ProfileRelationPage(
+    val entries: List<ProfileRelationPerson>,
+    val page: Int,
+    val hasMore: Boolean,
+)
+
+/** Optional extension for reading Following / Followers with `relation` preserved. */
+interface ProfileRelationReadService {
+    suspend fun fetchRelations(
+        owner: ProfileOwner,
+        section: ProfileSection,
+        page: Int = 1,
+    ): ProfileRelationPage
+}

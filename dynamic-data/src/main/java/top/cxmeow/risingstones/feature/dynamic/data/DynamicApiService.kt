@@ -17,7 +17,7 @@ class DynamicApiService(
     private val client: RisingStonesPublicApiClient,
     private val sessionProvider: RisingStonesSessionProvider,
     private val json: Json = Json { ignoreUnknownKeys = true },
-) : DynamicService, DynamicActionService, DynamicPublishingService, DynamicRecruitmentRelayService {
+) : DynamicService, DynamicUserFeedService, DynamicActionService, DynamicPublishingService, DynamicRecruitmentRelayService {
     private val actions = DynamicActionApiDelegate(client, sessionProvider, json)
 
     override val canRead: Boolean
@@ -88,6 +88,20 @@ class DynamicApiService(
     override suspend fun fetchFeed(query: DynamicListQuery): DynamicPage<DynamicEntry> =
         get("getFollowDynamicList", query.parameters()).page(query, ::entry)
 
+    override suspend fun fetchUserDynamics(
+        uuid: String,
+        query: DynamicListQuery,
+    ): DynamicPage<DynamicEntry> {
+        val targetUuid = uuid.trim()
+        require(targetUuid.isNotEmpty()) { "uuid must not be blank" }
+        val params = listOf(
+            q("uuid", targetUuid),
+            q("page", query.page.coerceAtLeast(1)),
+            q("limit", query.limit.coerceIn(1, 100)),
+        )
+        return get("api/home/userInfo/getUserDynamic", params).page(query, ::entry)
+    }
+
     override suspend fun fetchDetail(id: Int): DynamicEntry {
         require(id > 0)
         return entry(get("dynamicDetail", listOf(q("id", id))))
@@ -136,7 +150,7 @@ internal suspend fun readDynamicPayload(
     endpoint: String,
     parameters: List<RisingStonesApiQueryItem>,
 ): JsonObject {
-    val path = "api/home/dynamic/$endpoint"
+    val path = if (endpoint.startsWith("api/")) endpoint else "api/home/dynamic/$endpoint"
     val headers = linkedMapOf<String, String>()
     authorizer.authorize(
         RisingStonesRequestContext(path, RisingStonesAuthenticationRequirement.Required, RisingStonesCapability.DynamicRead),

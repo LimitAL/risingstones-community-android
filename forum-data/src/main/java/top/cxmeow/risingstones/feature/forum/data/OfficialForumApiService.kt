@@ -90,6 +90,7 @@ import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSearchField
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumSubCommentQuery
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumTextSearchService
+import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserPostsService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSearchService
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumUserSummary
 import top.cxmeow.risingstones.feature.forum.domain.OfficialForumVoteDraft
@@ -117,7 +118,8 @@ class OfficialForumApiService(
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) : OfficialForumBrowsingService, OfficialForumInteractionService, OfficialForumCommentAuthoringService,
     OfficialForumActionEligibilityService, OfficialForumTextSearchService,
-    OfficialForumAuthoringService, OfficialForumCommentLocatorService, OfficialForumUserSearchService {
+    OfficialForumAuthoringService, OfficialForumCommentLocatorService, OfficialForumUserSearchService,
+    OfficialForumUserPostsService {
     override val canPerformAuthenticatedWrites: Boolean
         get() = RisingStonesCapability.ForumWrite in sessionProvider?.capabilities.orEmpty()
     override val canUploadCommentImages: Boolean
@@ -320,6 +322,48 @@ class OfficialForumApiService(
         val loaded = (normalizedPage - 1) * normalizedLimit + rows.size
         val total = if (rows.size >= normalizedLimit) loaded + 1 else loaded
         return OfficialForumPage(users, total, normalizedPage)
+    }
+
+    override suspend fun fetchUserPosts(
+        uuid: String,
+        kind: OfficialForumContentKind,
+        page: Int,
+        limit: Int,
+    ): OfficialForumPage<OfficialForumPostSummary> {
+        val targetUuid = uuid.trim()
+        require(targetUuid.isNotEmpty()) { "User uuid must not be blank" }
+        val normalizedPage = page.coerceAtLeast(1)
+        val normalizedLimit = limit.coerceAtLeast(1)
+        val response = readAccountResponse<PostListResponse>(
+            path = "api/home/userInfo/getUserPosts",
+            queryItems = listOf(
+                query("type", kind.wireValue),
+                query("uuid", targetUuid),
+                query("page", normalizedPage),
+                query("limit", normalizedLimit),
+            ),
+        )
+        val payload = response.data ?: throw OfficialForumException.MissingPayload
+        return payload.page(normalizedPage, normalizedLimit)
+    }
+
+    override suspend fun fetchStarredPosts(
+        kind: OfficialForumContentKind,
+        page: Int,
+        limit: Int,
+    ): OfficialForumPage<OfficialForumPostSummary> {
+        val normalizedPage = page.coerceAtLeast(1)
+        val normalizedLimit = limit.coerceAtLeast(1)
+        val response = readAccountResponse<PostListResponse>(
+            path = "api/home/userInfo/myStarPosts",
+            queryItems = listOf(
+                query("type", kind.wireValue),
+                query("page", normalizedPage),
+                query("limit", normalizedLimit),
+            ),
+        )
+        val payload = response.data ?: throw OfficialForumException.MissingPayload
+        return payload.page(normalizedPage, normalizedLimit)
     }
 
     override suspend fun likePost(id: Int): Int = performLike(id, targetType = "1")
@@ -738,7 +782,12 @@ class OfficialForumApiService(
     private suspend fun readAccountJson(
         path: String,
         queryItems: List<RisingStonesApiQueryItem> = emptyList(),
-    ): MutationResponse = normalizeFinalAuthenticationFailure(json) {
+    ): MutationResponse = readAccountResponse(path, queryItems)
+
+    private suspend inline fun <reified T : ApiResponse> readAccountResponse(
+        path: String,
+        queryItems: List<RisingStonesApiQueryItem> = emptyList(),
+    ): T = normalizeFinalAuthenticationFailure(json) {
         requireMentionReadCapability()
         var authorizer = sessionProvider?.currentAuthorizer()
         requireMentionReadCapability()
@@ -773,7 +822,7 @@ class OfficialForumApiService(
             }
             requireMentionReadCapability()
             val decoded = try {
-                json.decodeFromString<MutationResponse>(response.body.decodeToString())
+                json.decodeFromString<T>(response.body.decodeToString())
             } catch (_: SerializationException) {
                 throw OfficialForumException.MissingPayload
             }
@@ -1213,6 +1262,7 @@ private data class PostRowDto(
     @SerialName("cover_pic") val coverPic: String? = null,
     @SerialName("content_pre") val contentPre: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("posts_created_at") val postsCreatedAt: String? = null,
     @SerialName("last_comment_time") val lastCommentTime: String? = null,
     @SerialName("comment_count") val commentCount: JsonElement = JsonNull,
     @SerialName("like_count") val likeCount: JsonElement = JsonNull,
@@ -1229,7 +1279,7 @@ private data class PostRowDto(
         author = author(),
         part = part(),
         coverImageUrls = OfficialForumHtml.imageUrls(coverPic),
-        createdAt = createdAt.risingStonesInstant(),
+        createdAt = (createdAt ?: postsCreatedAt).risingStonesInstant(),
         lastCommentAt = lastCommentTime.risingStonesInstant(),
         commentCount = commentCount.intValue ?: 0,
         likeCount = likeCount.intValue ?: 0,
