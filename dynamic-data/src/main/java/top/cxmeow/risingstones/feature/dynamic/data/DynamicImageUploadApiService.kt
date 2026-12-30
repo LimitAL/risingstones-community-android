@@ -135,7 +135,7 @@ class DynamicImageUploadApiService(
                 revalidateSession()
                 throw DynamicException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw DynamicException.Business(code)
+            if (!RisingStonesResponsePolicy.accepts(code)) throw DynamicException.Business(code)
             val data = envelope["data"] as? JsonObject ?: throw DynamicException.InvalidResponse
             val credentials = data["credentials"] as? JsonObject ?: throw DynamicException.InvalidResponse
             val secretId = credentials.secret("tmpSecretId")

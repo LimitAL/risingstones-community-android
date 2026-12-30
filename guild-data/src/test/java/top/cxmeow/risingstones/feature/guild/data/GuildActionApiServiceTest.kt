@@ -165,7 +165,7 @@ class GuildActionApiServiceTest {
     }
 
     @Test
-    fun relayPhotoUsesStrict10000FormFieldsAndDefaultContent() = runTest {
+    fun relayPhotoUsesStrict10000QueryAndDefaultContent() = runTest {
         val transport = ActionTransport { envelope("null", 10000) }
         val provider = ActionProvider()
         val service = service(transport, provider)
@@ -183,13 +183,14 @@ class GuildActionApiServiceTest {
         val request = transport.requests.single()
         assertEquals("/api/home/guild/relayPhoto", request.path)
         assertEquals(RisingStonesHttpMethod.Post, request.method)
-        val body = request.body!!.decodeToString()
-        assertTrue("atInfo%5B0%5D%5Buuid%5D=u-1" in body)
-        assertTrue("atInfo%5B0%5D%5Bcharacter_name%5D=Alpha%20Beta" in body)
-        assertTrue("content=%E5%88%86%E4%BA%AB%E4%BA%86%E5%86%85%E5%AE%B9%EF%BC%9A" in body)
-        assertTrue("scope=2" in body)
-        assertTrue("photo_id=7" in body)
-        assertTrue("tempsuid=" in body)
+        val url = request.url.toHttpUrl()
+        assertTrue(request.body == null || request.body!!.isEmpty())
+        assertEquals("u-1", url.queryParameter("atInfo[0][uuid]"))
+        assertEquals("Alpha Beta", url.queryParameter("atInfo[0][character_name]"))
+        assertEquals("分享了内容：", url.queryParameter("content"))
+        assertEquals("2", url.queryParameter("scope"))
+        assertEquals("7", url.queryParameter("photo_id"))
+        assertFalse(url.queryParameter("tempsuid").isNullOrBlank())
         assertEquals(1, provider.completions)
 
         transport.response = { envelope("null", 10002) }

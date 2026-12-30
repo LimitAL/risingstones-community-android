@@ -278,7 +278,8 @@ class ProfileApiService(
 
     /** Two read endpoints; a failed recent-events endpoint does not discard a valid character snapshot. */
     suspend fun fetchSelfCharacterProfile(): ProfileCharacterData {
-        val row = get("userInfo/getUserInfo", emptyList())
+        // The official web client reads its own profile with the shared 10000/10002 success rule.
+        val row = get("userInfo/getUserInfo", emptyList(), strictSuccess = false)
         val id = row.text("uuid")?.takeIf(String::isNotBlank) ?: throw ProfileException.InvalidResponse
         // iOS accepts the official single-item array and the equivalent object shape.
         val detail = profileDetail(row)
@@ -296,7 +297,7 @@ class ProfileApiService(
             parsed.takeIf { it.size == rows.size && it.map { j -> j.name }.distinct().size == it.size }
         }
         val events = try {
-            val rows = getElement("userInfo/getResently", emptyList()) as? JsonArray
+            val rows = getElement("userInfo/getResently", emptyList(), strictSuccess = false) as? JsonArray
                 ?: throw ProfileException.InvalidResponse
             val parsed = rows.mapNotNull { element ->
                 val event = element as? JsonObject ?: return@mapNotNull null
@@ -372,21 +373,33 @@ class ProfileApiService(
         return ProfileRelationPage(entries, normalizedPage, hasMore)
     }
 
-    private suspend fun get(path: String, parameters: List<RisingStonesApiQueryItem>): JsonObject =
-        getElement(path, parameters) as? JsonObject ?: throw ProfileException.InvalidResponse
+    private suspend fun get(
+        path: String,
+        parameters: List<RisingStonesApiQueryItem>,
+        strictSuccess: Boolean = true,
+    ): JsonObject =
+        getElement(path, parameters, strictSuccess) as? JsonObject ?: throw ProfileException.InvalidResponse
 
-    private suspend fun getElement(path: String, parameters: List<RisingStonesApiQueryItem>): JsonElement =
-        getElementAllowNull(path, parameters) ?: throw ProfileException.InvalidResponse
+    private suspend fun getElement(
+        path: String,
+        parameters: List<RisingStonesApiQueryItem>,
+        strictSuccess: Boolean = true,
+    ): JsonElement =
+        getElementAllowNull(path, parameters, strictSuccess) ?: throw ProfileException.InvalidResponse
 
-    private suspend fun getElementAllowNull(path: String, parameters: List<RisingStonesApiQueryItem>): JsonElement? {
+    private suspend fun getElementAllowNull(
+        path: String,
+        parameters: List<RisingStonesApiQueryItem>,
+        strictSuccess: Boolean = true,
+    ): JsonElement? {
         if (!canRead) throw ProfileException.Unavailable
         return try {
             val authorizer = sessionProvider.currentAuthorizer() ?: throw ProfileException.AuthenticationRequired
-            try { request(authorizer, path, parameters) }
+            try { request(authorizer, path, parameters, strictSuccess) }
             catch (_: ProfileException.AuthenticationRequired) {
                 val refreshed = sessionProvider.refreshAuthorizer() ?: throw ProfileException.AuthenticationRequired
                 if (!canRead) throw ProfileException.Unavailable
-                request(refreshed, path, parameters)
+                request(refreshed, path, parameters, strictSuccess)
             }
         } catch (error: CancellationException) { throw error
         } catch (error: ProfileException) { throw error
@@ -394,7 +407,7 @@ class ProfileApiService(
     }
 
     private suspend fun request(authorizer: RisingStonesRequestAuthorizer, endpoint: String,
-        parameters: List<RisingStonesApiQueryItem>): JsonElement? {
+        parameters: List<RisingStonesApiQueryItem>, strictSuccess: Boolean): JsonElement? {
         // Only the new fixed read endpoint is outside api/home; other profile paths are unchanged.
         val path = if (endpoint == "api/common/search") endpoint else "api/home/$endpoint"
         val headers = linkedMapOf<String, String>()
@@ -417,7 +430,12 @@ class ProfileApiService(
         val envelope = try { json.parseToJsonElement(response.body.decodeToString()) as? JsonObject
         } catch (_: IllegalArgumentException) { null } ?: throw ProfileException.InvalidResponse
         val code = envelope.number("code")
-        if (RisingStonesResponsePolicy.isStrictSuccess(code)) {
+        val accepted = if (strictSuccess) {
+            RisingStonesResponsePolicy.isStrictSuccess(code)
+        } else {
+            RisingStonesResponsePolicy.acceptsWithFallback(code)
+        }
+        if (accepted) {
             return envelope["data"]?.takeUnless { it is JsonNull }
         }
         when {

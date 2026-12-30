@@ -43,6 +43,17 @@ class GuildImageUploadApiServiceTest {
         assertEquals(setOf(RisingStonesCapability.GuildImageUpload), fixture.granted)
     }
 
+    @Test fun alternateOfficialSuccessCodeStillUploads() = runTest {
+        val fixture = UploadFixture()
+        val original = fixture.respond
+        fixture.respond = { request ->
+            if (request.method == RisingStonesHttpMethod.Get) response(body = ValidToken.replace("\"code\":10000", "\"code\":10002"))
+            else original(request)
+        }
+        fixture.service.uploadImage(fixture.scope, GuildImagePurpose.Album, image())
+        assertEquals(1, fixture.completions)
+    }
+
     @Test fun malformedAndExpiredTokensNeverReachPutOrGrantCapability() = runTest {
         listOf(
             ValidToken.replace("guild/fixture", "../fixture"),

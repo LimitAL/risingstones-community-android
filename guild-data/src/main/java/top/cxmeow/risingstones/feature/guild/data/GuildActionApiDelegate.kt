@@ -238,12 +238,20 @@ internal class GuildActionApiDelegate(
             add("scope" to draft.scope.wireValue)
             add("photo_id" to draft.photoId.toString())
         }
-        write(
-            scope.officialFor(sessionProvider),
-            RelayPhotoPath,
-            RisingStonesHttpMethod.Post,
-            fields = fields,
+        // Unlike the other guild writes, the official web client sends this one entirely in the query.
+        executeWrite(
+            scope = scope.officialFor(sessionProvider),
+            path = RelayPhotoPath,
             acceptedCodes = setOf(RisingStonesResponsePolicy.SuccessCode),
+            buildRequest = { headers ->
+                RisingStonesApiRequest(
+                    path = RelayPhotoPath,
+                    method = RisingStonesHttpMethod.Post,
+                    query = fields.map { (name, value) -> RisingStonesApiQueryItem(name, value) }.withTempSuid(),
+                    headers = headers,
+                )
+            },
+            validate = { },
         )
     }
 

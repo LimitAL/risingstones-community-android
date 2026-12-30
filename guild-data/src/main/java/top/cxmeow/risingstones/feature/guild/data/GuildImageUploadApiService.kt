@@ -108,7 +108,7 @@ class GuildImageUploadApiService(
                 revalidateSession()
                 throw GuildException.AuthenticationRequired
             }
-            if (!RisingStonesResponsePolicy.isStrictSuccess(code)) throw GuildException.Business(code)
+            if (!RisingStonesResponsePolicy.accepts(code)) throw GuildException.Business(code)
             val data = envelope["data"] as? JsonObject ?: throw GuildException.InvalidResponse
             val credentials = data["credentials"] as? JsonObject ?: throw GuildException.InvalidResponse
             val secretId = credentials.secret("tmpSecretId")

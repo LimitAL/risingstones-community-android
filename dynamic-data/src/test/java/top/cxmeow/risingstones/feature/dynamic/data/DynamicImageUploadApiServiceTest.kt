@@ -53,6 +53,17 @@ class DynamicImageUploadApiServiceTest {
         assertEquals(setOf(RisingStonesCapability.DynamicImageUpload), fixture.granted)
     }
 
+    @Test fun alternateOfficialSuccessCodeStillUploads() = runTest {
+        val fixture = UploadFixture()
+        val original = fixture.respond
+        fixture.respond = { request ->
+            if (request.method == RisingStonesHttpMethod.Get) response(body = ValidToken.replace("\"code\":10000", "\"code\":10002"))
+            else original(request)
+        }
+        fixture.service.uploadCommentImage(fixture.scope, image())
+        assertEquals(1, fixture.completions)
+    }
+
     @Test fun malformedAndInvalidIntervalsNeverReachPutOrGrantCapability() = runTest {
         listOf(
             ValidToken.replace("guild/fixture", "../fixture"),

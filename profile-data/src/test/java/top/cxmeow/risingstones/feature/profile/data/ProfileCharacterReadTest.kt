@@ -12,13 +12,13 @@ import top.cxmeow.risingstones.network.*
 class ProfileCharacterReadTest {
     private class Fixture {
         val requests=mutableListOf<RisingStonesHttpRequest>();var info="""{"uuid":"mock-id","character_name":"Mock","area_name":"Area","group_name":"World","career_publish":0,"resently_publish":0,"careerLevel":[{"career":"骑士","character_level":"90","career_type":"防护职业"}]}"""
-        var events="""[{"event_type":"成就","detail":"Mock event","log_time":"2026-10-24 00:15:00"}]""";var eventsCode=10000;var cancel=false
+        var events="""[{"event_type":"成就","detail":"Mock event","log_time":"2026-10-24 00:15:00"}]""";var eventsCode=10000;var infoCode=10000;var cancel=false
         val client=RisingStonesPublicApiClient(object:RisingStonesHttpClient {
             override suspend fun execute(request:RisingStonesHttpRequest):RisingStonesHttpResponse {
                 requests+=request;assertEquals(RisingStonesHttpMethod.Get,request.method)
                 val recent=request.url.contains("getResently")
                 if(recent&&cancel)throw CancellationException("Mock cancellation")
-                return RisingStonesHttpResponse(200,emptyMap(),"""{"code":${if(recent)eventsCode else 10000},"data":${if(recent)events else info}}""".toByteArray())
+                return RisingStonesHttpResponse(200,emptyMap(),"""{"code":${if(recent)eventsCode else infoCode},"data":${if(recent)events else info}}""".toByteArray())
             }
         },listOf("https://fixture.invalid/"))
         val service=ProfileApiService(client,object:RisingStonesSessionProvider {
@@ -31,6 +31,11 @@ class ProfileCharacterReadTest {
         assertEquals(ProfileCharacterJob("骑士",90,"防护职业"),p.jobs!!.single());assertTrue(p.jobsUnpublished);assertTrue(p.eventsUnpublished)
         assertEquals(Instant.parse("2026-10-23T16:15:00Z"),p.events!!.single().occurredAt)
         assertEquals(2,f.requests.size);assertTrue(f.requests.none{it.url.contains("uuid=")});assertTrue(f.requests.last().url.contains("tempsuid="))
+    }
+    @Test fun ownProfileAcceptsBothOfficialSuccessCodes()=runTest {
+        val f=Fixture();f.infoCode=10002;f.eventsCode=10002
+        val p=f.service.fetchSelfCharacterProfile()
+        assertEquals(1,p.jobs!!.size);assertEquals(1,p.events!!.size)
     }
     @Test fun recentFailureUnknownAndSuccessfulEmptyRemainDifferent()=runTest {
         val f=Fixture();f.eventsCode=500;assertNull(f.service.fetchSelfCharacterProfile().events)

@@ -439,7 +439,7 @@ class OfficialForumApiService(
             } catch (_: SerializationException) {
                 throw OfficialForumException.ImageUploadFailed
             }
-            if (!RisingStonesResponsePolicy.isStrictSuccess(token.code)) {
+            if (!RisingStonesResponsePolicy.accepts(token.code)) {
                 if (token.isIdentityConflict()) throw OfficialForumException.IdentityConflict
                 if (token.isAuthenticationFailure()) refreshAfterWriteAuthenticationFailure()
                 throw OfficialForumException.Business(token.code, token.message)

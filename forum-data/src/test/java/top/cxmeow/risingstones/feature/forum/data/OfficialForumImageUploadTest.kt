@@ -94,6 +94,13 @@ class OfficialForumImageUploadTest {
     }
 
     @Test
+    fun alternateOfficialSuccessCodeStillUploads() {
+        val transport = UploadTransport().apply { tokenCode = 10002 }
+        runBlocking { service(transport).uploadCommentImage(image()) }
+        assertEquals(2, transport.requests.size)
+    }
+
+    @Test
     fun deviceClockSkewDoesNotRejectValidStsWindow() {
         val now = Instant.now().epochSecond
         for ((start, expiry) in listOf(now + 300 to now + 600, now - 600 to now - 1)) {
@@ -227,6 +234,7 @@ private class UploadTransport : RisingStonesHttpClient {
     val credentials = mutableMapOf("sessionToken" to "fixture-token", "tmpSecretId" to "fixture-id", "tmpSecretKey" to "fixture-key")
     var afterToken: () -> Unit = {}
     var tokenOverride: String? = null
+    var tokenCode = 10000
     var tokenFailure: Exception? = null
     var uploadFailure: Exception? = null
     var uploadStatus = 200
@@ -239,7 +247,7 @@ private class UploadTransport : RisingStonesHttpClient {
         }
         tokenFailure?.let { throw it }
         val token = tokenOverride ?: buildJsonObject {
-            put("code", 10000)
+            put("code", tokenCode)
             put("data", buildJsonObject {
                 put("credentials", buildJsonObject { credentials.forEach { (key, value) -> put(key, value) } })
                 put("startTime", startTime)
